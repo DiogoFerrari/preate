@@ -6,6 +6,7 @@ from numpy.random import choice as rsample
 from scipy.special import expit as invlogit
 from numpy.random import multivariate_normal as rmvnorm
 from textwrap import dedent
+import statsmodels.api as sm
 
 
 class data():
@@ -302,6 +303,7 @@ class data():
         Input
         -----
         estimates  a pewate object returned bu the function ate()
+
         estimates_esternal a pandas DataFrame whose column names
                            are the same as in the one returned by
                            the method get_tidy_results() of the
@@ -324,10 +326,39 @@ class data():
             .assign(error = lambda col:  col['estimate'] - col['true'])
         )
 
+        # include error for alpha
+        if not estimates.user_provided_preexposure and \
+           isinstance(estimates.data_pew, pd.DataFrame):
+            glm = sm.Logit.from_formula
+            # Manual check (alpha truly produced during the estimation)
+            covars = " + ".join(estimates.covars)
+            formula = f"{estimates.preexposure} ~ {covars}"
+            peps = glm(formula, data=estimates.data_pew)\
+                .fit(disp=0, method='bfgs')
+            pred = peps.predict(estimates.data)
+            d1hat= (pred > .5).astype(int).values
+            d1   = estimates.data['d1true'].values
+            #
+            alpha0_true = (d1hat[d1==0]==1).mean()
+            alpha1_true = (d1hat[d1==1]==0).mean()
+            alpha_true  = pd.DataFrame({"alpha0":alpha0_true, "alpha1":alpha1_true},
+                                       index=[0]).melt(value_name='True')
+            alpha  = pd.DataFrame({
+                'term': ['alpha0', 'alpha1'],
+                'estimator': [estimates.alpha_model]*2,
+                'estimate' : estimates.alpha_est.mean(axis=0),
+                "Std.Err." : estimates.alpha_est.std(axis=0),
+                'low'      : estimates.alpha_est.min(axis=0),
+                'high'     : estimates.alpha_est.max(axis=0),
+                'true'     : [alpha0_true, alpha1_true]
+            }). assign(error = lambda col: col['estimate'] - col['true'])
+            res = pd.concat([res, alpha]).reset_index(drop=True)
+
         if wide:
             n = res.shape[0] 
             true_wide = self.tidy(False)
             true_wide  = true_wide.iloc[[0]*n].reset_index(drop=True)
             res = pd.concat([res, true_wide], axis=1)
+
         return res
     
