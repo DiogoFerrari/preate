@@ -76,7 +76,7 @@ class data():
                    'aire' : runif(-2, 2, 1)[0]}
 
         alpha = kws.get("alpha", False) 
-        if not kws.get("alpha", False):
+        if not alpha:
             # we need to ensure alpha0 + alpha1 < 1; .6 is arbitrary
             alpha0=float(runif(0, .6, 1))
             alpha = {"alpha0" : alpha0,
@@ -135,7 +135,7 @@ class data():
         # PEW data
         idx = X.sample(frac=.8, replace=False).index
         dfpew = X.iloc[idx]
-        dfpew['d1'] = d1.flatten()[idx]
+        dfpew = dfpew.assign(d1 = d1.flatten()[idx])
 
         return {'exp': dfexp, 'pew': dfpew}
 
@@ -315,9 +315,10 @@ class data():
         labels = labels.rename({'variable':'parameter', 'value':'term'}, axis=1)
         true   = self.tidy()
         res    = estimates.get_tidy_results()
+        res = res.drop(['alpha0', 'alpha1'], axis=1)
 
         if isinstance(estimates_external, pd.DataFrame):
-            res = res.append(estimates_external)
+            res = pd.concat([res, estimates_external])
         # 
         res = (
             res
@@ -341,7 +342,8 @@ class data():
             #
             alpha0_true = (d1hat[d1==0]==1).mean()
             alpha1_true = (d1hat[d1==1]==0).mean()
-            alpha_true  = pd.DataFrame({"alpha0":alpha0_true, "alpha1":alpha1_true},
+            alpha_true  = pd.DataFrame({"alpha0":alpha0_true,
+                                        "alpha1":alpha1_true},
                                        index=[0]).melt(value_name='True')
             alpha  = pd.DataFrame({
                 'term': ['alpha0', 'alpha1'],
@@ -353,6 +355,12 @@ class data():
                 'true'     : [alpha0_true, alpha1_true]
             }). assign(error = lambda col: col['estimate'] - col['true'])
             res = pd.concat([res, alpha]).reset_index(drop=True)
+
+        # coverage
+        res = res.assign(coverage = lambda col:
+                         [int(low < true < high)
+                          for low, true, high
+                          in zip(col['low'], col['true'], col['high'])])
 
         if wide:
             n = res.shape[0] 

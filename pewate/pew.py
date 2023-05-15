@@ -100,7 +100,7 @@ class ate():
                        'tau_aie':self.exposure,
                        'tau_aipe':self.preexposure,
                        'tau_aire':self.reexposure}
-        self.covars = covars
+        self.covars = covars.copy()
         self.data = data.copy()
         if isinstance(data_pew, pd.DataFrame):
             self.data_pew = data_pew.copy()
@@ -116,7 +116,7 @@ class ate():
         self.pew_model = pew_model
         self.peps_status_rule = peps_status_rule
         # 
-        self.alpha = alpha
+        self.alpha = alpha.copy() if alpha is not None else None
         self.alpha_model = alpha_model
         self.alpha_rep = alpha_rep
         self.alpha_kfold = alpha_kfold
@@ -370,7 +370,7 @@ class ate():
             .fit(disp=0, method='bfgs')
         pred = est.predict(self.data_pew.iloc[test_idx])
 
-        d1    = self.data_pew.iloc[test_idx]['d1'].values
+        d1    = self.data_pew.iloc[test_idx][self.preexposure].values
         d1hat = (pred > 0.5).astype(int).values
 
         # cross-validation estimate the joint distribution
@@ -381,8 +381,8 @@ class ate():
 
 
     def __alpha_user_provided__(self):
-        comb = list(it.product(alpha['alpha0'],
-                               alpha['alpha1']))
+        comb = list(it.product(self.alpha['alpha0'],
+                               self.alpha['alpha1']))
         self.alpha_userlist = np.reshape(comb, (len(comb), 2))
         
 
@@ -516,7 +516,7 @@ class ate():
             .filter([self.preexposure]+ self.covars)
             .cov()
         )
-        return np.array(rhoPX['d1'])[1:]
+        return np.array(rhoPX[self.preexposure])[1:]
         
 
     def __Phi__(self, alpha0, alpha1):
@@ -561,9 +561,9 @@ class ate():
                 Em = [i for i, term in enumerate(terms) if term == self.exposure]
                 Pm = [i for i, term in enumerate(terms) if term == self.preexposure]
                 Rm = [i for i, term in enumerate(terms) if term == self.reexposure]
-                tau_m += [{"tauEm": tau[Em],
-                           "tauPm": tau[Pm],
-                           "tauRm": tau[Rm]}]
+                tau_m += [{"tauEm": tau[Em][0],
+                           "tauPm": tau[Pm][0],
+                           "tauRm": tau[Rm][0]}]
         return tau_m
  
        
@@ -595,6 +595,7 @@ class ate():
                 self.theta_pew_boot.append(self.theta_pew_params)
                 self.theta_pew_se_boot.append(self.theta_pew_params_se)
 
+        # converting to array
         self.theta_peps_boot    = np.array(self.theta_peps_boot)
         self.theta_peps_se_boot = np.array(self.theta_peps_se_boot)
         if self.estimator in ['PEW', 'both']:
@@ -716,8 +717,18 @@ class ate():
             
             '''
         if self.alpha is not None and \
-           (not isinstance(self.alpha['alpha0']), list) and \
-           (not isinstance(self.alpha['alpha1']), list):
+           (isinstance(self.alpha['alpha0'], float) or
+            self.alpha['alpha0']==0):
+            self.alpha['alpha0'] = [self.alpha['alpha0']]
+
+        if self.alpha is not None and \
+           (isinstance(self.alpha['alpha1'], float) or
+            self.alpha['alpha1']==0):
+            self.alpha['alpha1'] = [self.alpha['alpha1']]
+
+        if self.alpha is not None and \
+           (not isinstance(self.alpha['alpha0'], list)) and \
+           (not isinstance(self.alpha['alpha1'], list)):
             self.__check_input_msg__ = '''\
 
             Error: alpha must either be 'None' or you must provide
@@ -725,6 +736,12 @@ class ate():
             values must be in a list. See function docstring.
             
             '''
+        if self.user_provided_preexposure and self.estimator=='both':
+            s = '''\
+            Pre-exposure was provided in the data. Parameter 'estimator="both"'
+            will be ignored. Only PEPS will be estimated
+            '''
+            self.estimator='PEPS'
                
         if self.user_provided_preexposure and self.alpha is None:
             self.__check_input_msg__ = '''\
@@ -760,25 +777,49 @@ class ate():
 
     def __str__(self):
         if not self.__check_input_msg__:
-            s = f'''
+            s = dedent(f'''
             ===================================================================
             Pre-exposure Weighted Average Treatment Effect (PEW-ATE) estimation
 
             Formula PEPS: {self.formula_peps}
             Formula PEW : {self.formula_pew_aie}
             Bootstrap   : {self.boot}
-            '''
-            print(dedent(s))
-            s = self.__tidy_wide__()
-            s = s.to_string(index=False, col_space=1, na_rep= '---',
-                            formatters=[lambda x: f' {x.strip()}']*s.shape[1])
+            ''')
+            if self.__alpha_estimated__:
+                s += dedent(f'''
+                alpha       : Estimated
+                alpha0      : {self.alpha_est.mean(axis=0)[0]:.2f}
+                alpha1      : {self.alpha_est.mean(axis=0)[1]:.2f}
+                ''')
+            else:
+                s += dedent(f"alpha       : User provided")
             print(s)
+            print(self.__str_output_table__())
             print("===================================================================")
         else:
             print("No estimation performed.")
             print(dedent(self.__check_input_msg__))
         return ''
 
+
+    def __str_output_table__(self):
+        na_string='---'
+        s = self.__tidy_wide__()
+        if self.__alpha_estimated__:
+            s = s.drop(['alpha0', 'alpha1'], axis=1)
+        else:
+            s = (s 
+                 .assign(alpha0 = lambda col: col['alpha0'].round(2).astype(str))
+                 .assign(alpha1 = lambda col: col['alpha1'].round(2).astype(str))
+                 .replace({'alpha0':{'nan':na_string},
+                           'alpha1':{'nan':na_string}})
+                 )
+            s = s.filter(['Estimates', "AIE", 'AIPE', 'AIRE (peps)',
+                          'AIRE (pew)', 'alpha0', "alpha1"])
+        s = s.to_string(index=False, col_space=1, na_rep=na_string,
+                        formatters=[lambda x: f' {x.strip()}']*s.shape[1])
+        return s
+        
 
     def __tidy__(self, *args, **kws):
         naive = self.__tidy_collect__(self.theta_naive, estimator="Naive")
@@ -808,7 +849,7 @@ class ate():
         # select columns
         self.theta = self.theta.filter(['term', 'estimator', 'estimate',
                                         'Std.Err.', 'low', 'high',
-                                        'pvalue'])
+                                        'pvalue', 'alpha0', 'alpha1'])
        
         return None
         
@@ -848,7 +889,7 @@ class ate():
                                    "pvalue"   : self.theta_pew_boot_pvalue,
                                    'estimator':'PEW'
                                    })
-            ci = ci_peps.append(ci_pew)
+            ci = pd.concat([ci_peps, ci_pew])
 
         # Naive
         ci_naive = (
@@ -858,7 +899,7 @@ class ate():
             .filter(['term', 'estimator', "Std.Err.", 'low', 'high',
                      'pvalue'])
         )
-        ci = ci.append(ci_naive)
+        ci = pd.concat([ci, ci_naive])
 
         # merging
         self.theta = pd.merge(self.theta.drop(['low', 'high', 'Std.Err.',
@@ -873,14 +914,15 @@ class ate():
         l = [self.exposure, self.preexposure, self.reexposure, 'AIRE']
         tab=(
             theta
-            .filter([ 'term', 'estimator', 'estimate'])
+            .filter([ 'term', 'estimator', 'estimate', 'alpha0', 'alpha1'])
             .query(f"term in {l}")
             .replace({self.exposure:"AIE",
                       self.preexposure:"AIPE",
                       self.reexposure:"AIRE (peps)",
                       "AIRE":"AIRE (pew)",
                       })
-            .pivot(index='estimator', values='estimate', columns=['term'])
+            .pivot(index=['estimator', 'alpha0', 'alpha1'],
+                   values='estimate', columns=['term'])
             .reset_index(drop=False)
             .rename({"estimator":"Estimates"}, axis=1)
         )
@@ -936,7 +978,7 @@ class ate():
             .assign(estimator='BC')
         )
 
-        self.theta = self.theta.append(res)
+        self.theta = pd.concat([self.theta, res])
 
 
     # User methods 
