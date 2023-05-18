@@ -1002,7 +1002,6 @@ class ate():
         
 
 
-
 # Parallel bootstrap won't work under current design because
 #  estimates (peps, pew) are saved in the self. object.
 #  Need o redesign the entire functions to make it work
