@@ -132,9 +132,9 @@ class ate():
             self.__create_formulas__()
             # estimate
             self.__ate_naive__()
-            self.__ate_pew__()
             self.__alpha__()
-            self.__pew_bc__()
+            self.__ate_pew__()
+            self.__peps_bc__()
             # collect
             self.__tidy__()
         
@@ -190,28 +190,29 @@ class ate():
         wls = sm.WLS.from_formula
         
         data[self.preexposure] = self.pe_status
-        data['AIRE'] = data[self.exposure]*data[self.preexposure]
 
         self.theta_pew_aie = wls(self.formula_pew_aie,
                                  data=data,
                                  weights=self.wi_aie) .fit()
+        idx = data.query(f"{self.exposure}==0").index
         self.theta_pew_aipe = wls(self.formula_pew_aipe,
-                                  data=data,
-                                  weights=self.wi_aipe).fit()
+                                  data=data.iloc[idx],
+                                  weights=self.wi_aipe[idx]).fit()
         self.theta_pew_aire = wls(self.formula_pew_aire,
                                   data=data,
                                   weights=self.wi_aire).fit()
-        self.theta_pew_params = np.array([self.theta_pew_aie.params[self.exposure],
-                                          self.theta_pew_aipe.params[self.preexposure],
-                                          self.theta_pew_aire.params['AIRE']])
-        self.theta_pew_params_se = np.array([self.theta_pew_aie.bse[self.exposure],
-                                             self.theta_pew_aipe.bse[self.preexposure],
-                                             self.theta_pew_aire.bse['AIRE']])
+        self.theta_pew_params = np.array(
+            [self.theta_pew_aie.params[self.exposure],
+             self.theta_pew_aipe.params['Intercept'],
+             self.theta_pew_aire.params[self.exposure]])
+        self.theta_pew_params_se = np.array(
+            [self.theta_pew_aie.bse[self.exposure],
+             self.theta_pew_aipe.bse['Intercept'],
+             self.theta_pew_aire.bse[self.exposure]])
         # self.theta_pew_params_labels=['AIE', 'AIPE', 'AIRE']
-        self.theta_pew_params_labels=[self.exposure, self.preexposure, 'AIRE']
+        self.theta_pew_params_labels=[self.exposure, self.preexposure, self.exposure]
 
-
-    # Peps 
+    # PEPS 
     # ----
     def __peps__(self, data):
         self.pDX = self.__peps_dispatcher__(data)
@@ -257,158 +258,29 @@ class ate():
         return pDX
 
 
-    # PEW 
-    # ---
-    def __pew__(self, data):
-        if self.estimator in ['PEPS', 'both'] or self.user_provided_preexposure:
-            self.wi_peps = [1]*len(self.pe_status)
-
-        if self.estimator in ['PEW', 'both'] and not self.user_provided_preexposure:
-            self.pDXy1 = self.__pew_pDXy_dispatcher__(data, treated=True)
-            self.pDXy0 = self.__pew_pDXy_dispatcher__(data, treated=False)
-
-            pDXy1 = np.array(self.pDXy1)
-            pDXy0 = np.array(self.pDXy0)
-            pDX   = np.array(self.pDX)
-
-            treated = (self.data[self.exposure]==1).astype(int)
-            control = (self.data[self.exposure]==0).astype(int)
-
-            # Pre-exposure weights (PEW)
-            self.wi_aire = \
-                treated * ((1-pDXy1)/(1-pDX)) +\
-                control * ((1-pDXy0)/(1-pDX))
-
-            self.wi_aie  = \
-                treated *   (pDXy1  / pDX) +\
-                control * ((1-pDXy0)/(1-pDX))
-
-            self.wi_aipe = self.wi_aire
-        
-
-    def __pew_pDXy_dispatcher__(self, data, treated):
-        # user provided predictive model
-        if callable(self.pew_model):
-            pDXy = self.__pew_pDXy_user__(data, treated)
-
-        # package provided models
-        elif self.pew_model=='logit':
-            pDXy = self.__pew_pDXy_logit__(data, treated)
-
-        # neither
-        else:
-            print(f"\nNote: Function {self.pew_model} not found.! Using default.\n")
-            pDXy = self.__pew_pDXy_logit__(data, treated)
-
-        return pDXy
-
-
-    def __pew_pDXy_user__(self, data, treated):
-        return self.pew_model(self.outcome, self.preexposure, self.covars,
-                              data, treated)
-        
-
-    def __pew_pDXy_logit__(self, data, treated):
-        glm = sm.Logit.from_formula
-        # if not treated:
-        #     data[self.exposure] = 1 - data[self.exposure]
-        data[self.preexposure] = self.pe_status
-
-        covars = " + ".join(self.covars)
-        if treated:
-            formula = (f"{self.preexposure} ~ {covars} + " +
-                       f"{self.outcome} + {self.exposure}")
-        else:
-            formula = (f"{self.preexposure} ~ {covars} + " +
-                       f"{self.outcome} + I(1-{self.exposure})")
-        
-        self.pew_model_fit = glm(formula, data=data).fit(disp=0,
-                                                         method='bfgs')
-        pDXy = self.pew_model_fit.predict(data).tolist()
-        return pDXy
-
-
-    # alpha 
-    # -----
-    def __alpha__(self):
-        if self.user_provided_preexposure or self.alpha is not None:
-            self.__alpha_user_provided__()
-            self.__alpha_estimated__ = False
-        else:
-            self.__alpha_estimated__ = True
-            if self.alpha_model=='CV':
-                self.__alpha_cv__()
-
-            if self.alpha_model=='likekihood':
-                print("Likelihood estimation of alpha not implemented."+
-                      'Using cross-validation.')
-                self.__alpha_cv__()
-                
-        
-    def __alpha_cv__(self):
-        kf = RepeatedKFold(n_splits=self.alpha_kfold,
-                           n_repeats=self.alpha_rep,
-                           random_state=self.alpha_seed)
-
-        ncores = int(cpu_count()*(2/3)) if not self.ncores else self.ncores
-        with Pool(self.ncores) as pool:
-            self.alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
-                                      kf.split(self.data_pew))
-        self.alpha_est = np.array(self.alpha_est)
-
-
-    def __alpha_cv_estimate_wrapper__(self, data_idx):
-        return self.__alpha_cv_estimate__(*data_idx)
-
-
-    def __alpha_cv_estimate__(self, train_idx, test_idx):
-        glm = sm.Logit.from_formula
-        covars = " + ".join(self.covars)
-        formula = f"{self.preexposure} ~ {covars}"
-
-        est = glm(formula, data=self.data_pew.iloc[train_idx]) \
-            .fit(disp=0, method='bfgs')
-        pred = est.predict(self.data_pew.iloc[test_idx])
-
-        d1    = self.data_pew.iloc[test_idx][self.preexposure].values
-        d1hat = (pred > 0.5).astype(int).values
-
-        # cross-validation estimate the joint distribution
-        alpha0 = np.mean(d1hat[d1==0] == 1)
-        alpha1 = np.mean(d1hat[d1==1] == 0)
-
-        return [alpha0, alpha1]
-
-
-    def __alpha_user_provided__(self):
-        comb = list(it.product(self.alpha['alpha0'],
-                               self.alpha['alpha1']))
-        self.alpha_userlist = np.reshape(comb, (len(comb), 2))
-        
-
     # PEPS bias corrected 
     # -------------------
-    def __pew_bc__(self):
+    def __peps_bc__(self):
         # tau and alpha dict
-        par_list = self.__pew_bc_collect_par_list__(bootstrap=False)
+        par_list = self.__peps_bc_collect_par_list__(bootstrap=False)
 
         ncores=int(cpu_count()*(2/3)) if not self.ncores else self.ncores
         with Pool(processes=ncores) as pool:
-            res = pool.map(self.__pew_bc_compute_wrapper__, par_list)
+            res = pool.map(self.__peps_bc_compute_wrapper__, par_list)
         self.theta_peps_bc = res
             
         # confidence intervals
-        par_list = self.__pew_bc_collect_par_list__(bootstrap=True)
+        par_list = self.__peps_bc_collect_par_list__(bootstrap=True)
         with Pool(processes=ncores) as pool:
-            res = pool.map(self.__pew_bc_compute_wrapper__, par_list)
+            res = pool.map(self.__peps_bc_compute_wrapper__, par_list)
         self.theta_peps_bc_boot = res
 
 
-    def __pew_bc_compute_wrapper__(self, args):
-        return self.__pew_bc_compute__(**args)
+    def __peps_bc_compute_wrapper__(self, args):
+        return self.__peps_bc_compute__(**args)
 
 
-    def __pew_bc_compute__(self, tauEm, tauPm, tauRm, pi2, pi1m, alpha0, alpha1):
+    def __peps_bc_compute__(self, tauEm, tauPm, tauRm, pi2, pi1m, alpha0, alpha1):
         sigma2P = self.data[self.preexposure].values.var()
         sigma2E = self.data[self.exposure].values.var()
 
@@ -534,19 +406,19 @@ class ate():
         return phi
 
 
-    def __pew_bc_collect_par_list__(self, bootstrap=False):
+    def __peps_bc_collect_par_list__(self, bootstrap=False):
         pi1m = self.data[self.preexposure].mean()
         pi2  = self.data[self.exposure].mean()
         pi   = {"pi2"  : pi2, "pi1m" : pi1m}
 
-        tau_m = self.__pew_bc_collect_tau_m__(bootstrap=bootstrap)
-        alpha = self.__pew_bc_collect_alpha__()
+        tau_m = self.__peps_bc_collect_tau_m__(bootstrap=bootstrap)
+        alpha = self.__peps_bc_collect_alpha__()
         
         par_list = [pi | alpha | tau for alpha, tau in it.product(alpha, tau_m)]
         return par_list
 
 
-    def __pew_bc_collect_tau_m__(self, bootstrap=False):
+    def __peps_bc_collect_tau_m__(self, bootstrap=False):
         tau_m = []
         if not bootstrap:
             tauEm = self.theta_peps_params[self.exposure]
@@ -567,13 +439,168 @@ class ate():
         return tau_m
  
        
-    def __pew_bc_collect_alpha__(self):
+    def __peps_bc_collect_alpha__(self):
         if self.__alpha_estimated__:
             alpha = [{'alpha0': self.alpha_est[:,0].mean(),
                       'alpha1': self.alpha_est[:,1].mean()}]
         else:
             alpha = [{'alpha0':a0, 'alpha1':a1} for a0, a1 in self.alpha_userlist]
         return alpha
+
+
+    # PEW 
+    # ---
+    def __pew__(self, data):
+        if self.estimator in ['PEPS', 'both'] or self.user_provided_preexposure:
+            self.wi_peps = [1]*len(self.pe_status)
+
+        if self.estimator in ['PEW', 'both'] and not self.user_provided_preexposure:
+            phat1 = self.__pew_phat_dispatcher__(data, treated=True)
+            phat0 = self.__pew_phat_dispatcher__(data, treated=False)
+
+            pDXy1 = np.array(self.pDXy1)
+            pDXy0 = np.array(self.pDXy0)
+            pDX   = np.array(self.pDX)
+            
+            phat = self.__pew_phat_dispatcher__(data)
+            p1   = self.__pew_p__(phat, D1=1, data=data)
+            p0   = self.__pew_p__(phat, D1=0, data=data)
+            pDX  = np.array(self.pDX)
+
+            treated = (self.data[self.exposure]==1).astype(int)
+            control = (self.data[self.exposure]==0).astype(int)
+
+            # Pre-exposure weights (PEW)
+            self.wi_aie  = p0 / (1 - pDX)
+
+            self.wi_aire = \
+                treated * (p1 / pDX) +\
+                control * (p0 / (1 - pDX))
+
+            self.wi_aipe = (p1 / pDX) -  (p0 / (1 - pDX))
+        
+
+    def __pew_phat_dispatcher__(self, data, treated=None):
+        # user provided predictive model
+        if callable(self.pew_model):
+            pDXy = self.__pew_phat_user__(data, treated)
+
+        # package provided models
+        elif self.pew_model=='logit':
+            pDXy = self.__pew_phat_logit__(data, treated)
+
+        # neither
+        else:
+            print(f"\nNote: Function {self.pew_model} not found.! Using default.\n")
+            pDXy = self.__pew_phat_logit__(data, treated)
+
+        return pDXy
+
+
+    def __pew_phat_user__(self, data, treated):
+        return self.pew_model(self.outcome, self.preexposure, self.covars,
+                              data, treated)
+        
+
+    def __pew_phat_logit__(self, data, treated):
+        glm = sm.Logit.from_formula
+        # if not treated:
+        #     data[self.exposure] = 1 - data[self.exposure]
+        data[self.preexposure] = self.pe_status
+
+        # covars = " + ".join(self.covars)
+        # if treated:
+        #     formula = (f"{self.preexposure} ~ {covars} + " +
+        #                f"{self.outcome} + {self.exposure}")
+        # else:
+        #     formula = (f"{self.preexposure} ~ {covars} + " +
+        #                f"{self.outcome} + I(1-{self.exposure})")
+        covars = " + ".join(self.covars)
+        formula = (f"{self.preexposure} ~ {covars} + " +
+                   f"{self.outcome} + {self.exposure}")
+        
+        self.pew_model_fit = glm(formula, data=data).fit(disp=0,
+                                                         method='bfgs')
+        phat = np.array(self.pew_model_fit.predict(data).tolist())
+        return phat
+
+
+    # PEW bias corrected 
+    # ------------------
+    def __pew_p__(self, phat, D1, data):
+        pi1m   = data[self.preexposure].mean()
+        alpha0 = self.alpha_est[:,0].mean()
+        alpha1 = self.alpha_est[:,1].mean()
+        
+        nu  = self.__nu__( alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
+        eta = self.__eta__(alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
+
+        a_star = (1 - nu) * pi1m + (1 - eta) * (1 - pi1m)
+
+        if D1==1:
+            p = (1 - phat) * eta * (1 - pi1m) + phat * a_star
+        else:
+            p = (1 - phat) * a_star + (phat * nu * pi1m)
+        return p
+    
+
+    # alpha 
+    # -----
+    def __alpha__(self):
+        if self.user_provided_preexposure or self.alpha is not None:
+            self.__alpha_user_provided__()
+            self.__alpha_estimated__ = False
+        else:
+            self.__alpha_estimated__ = True
+            if self.alpha_model=='CV':
+                self.__alpha_cv__()
+
+            if self.alpha_model=='likekihood':
+                print("Likelihood estimation of alpha not implemented."+
+                      'Using cross-validation.')
+                self.__alpha_cv__()
+                
+        
+    def __alpha_cv__(self):
+        kf = RepeatedKFold(n_splits=self.alpha_kfold,
+                           n_repeats=self.alpha_rep,
+                           random_state=self.alpha_seed)
+
+        ncores = int(cpu_count()*(2/3)) if not self.ncores else self.ncores
+        with Pool(self.ncores) as pool:
+            self.alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
+                                      kf.split(self.data_pew))
+        self.alpha_est = np.array(self.alpha_est)
+
+
+    def __alpha_cv_estimate_wrapper__(self, data_idx):
+        return self.__alpha_cv_estimate__(*data_idx)
+
+
+    def __alpha_cv_estimate__(self, train_idx, test_idx):
+        glm = sm.Logit.from_formula
+        covars = " + ".join(self.covars)
+        formula = f"{self.preexposure} ~ {covars}"
+
+        est = glm(formula, data=self.data_pew.iloc[train_idx]) \
+            .fit(disp=0, method='bfgs')
+        pred = est.predict(self.data_pew.iloc[test_idx])
+
+        d1    = self.data_pew.iloc[test_idx][self.preexposure].values
+        d1hat = (pred > 0.5).astype(int).values
+
+        # cross-validation estimate the joint distribution
+        alpha0 = np.mean(d1hat[d1==0] == 1)
+        alpha1 = np.mean(d1hat[d1==1] == 0)
+
+        return [alpha0, alpha1]
+
+
+    def __alpha_user_provided__(self):
+        comb = list(it.product(self.alpha['alpha0'],
+                               self.alpha['alpha1']))
+        self.alpha_userlist = np.reshape(comb, (len(comb), 2))
+        
 
 
     # bootstrap 
@@ -672,9 +699,9 @@ class ate():
         self.formula_naive = f"{self.outcome} ~ {self.exposure} + {covars}"
         self.formula_peps  = f"{self.outcome} ~ " + \
             f"{self.exposure}*{self.preexposure} + {covars}"
-        self.formula_pew_aie  = f"{self.outcome} ~ {self.exposure}    + {covars}"
-        self.formula_pew_aipe = f"{self.outcome} ~ {self.preexposure} + {covars}"
-        self.formula_pew_aire = f"{self.outcome} ~ AIRE + {covars}"
+        self.formula_pew_aie  = f"{self.outcome} ~ {self.exposure} + {covars}"
+        self.formula_pew_aipe = f"{self.outcome} ~ {covars}"
+        self.formula_pew_aire = f"{self.outcome} ~ {self.exposure} + {covars}"
     
         return None
 
