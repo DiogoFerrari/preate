@@ -311,19 +311,26 @@ class data():
 
 
         '''
-        labels = pd .DataFrame(estimates.labels, index=[0]).melt()
-        labels = labels.rename({'variable':'parameter', 'value':'term'}, axis=1)
-        true   = self.tidy()
-        res    = estimates.get_tidy_results()
-        res = res.drop(['alpha0', 'alpha1'], axis=1)
+        ate_aie = (
+            self.tidy()  
+            .query(f"parameter=='tau_aie'")
+            .replace({"tau_aie":estimates.exposure})
+        )
+        true = (
+            self.tidy()  
+            .replace({'tau_aie':"AIE",
+                      'tau_aipe':"AIPE",
+                      'tau_aire':"AIRE"})
+            .append(ate_aie)
+        )
+        res = estimates.get_tidy_results().drop(['alpha0', 'alpha1'], axis=1)
 
         if isinstance(estimates_external, pd.DataFrame):
             res = pd.concat([res, estimates_external])
         # 
         res = (
             res
-            .merge(labels, how='left', on='term')
-            .merge(true, how='left', on=['parameter'] )
+            .merge(true, how='left', right_on=['parameter'], left_on=['term'] )
             .assign(error = lambda col:  col['estimate'] - col['true'])
         )
 
