@@ -126,134 +126,91 @@ class ate():
         self.ncores = ncores
         self.boot_ci_level=boot_ci_level
         self.estimator = estimator
+        # 
+        self.__preexposure_info__()
+        self.__input_check__()
+        self.__create_formulas__()
         # estimator labels
         self.__label_ate__     = 'ATE'
         self.__label_peps__    = 'PEPS-ATE'
         self.__label_peps_bc__ = 'PEPS-ATE (BC)'
         self.__label_pew__     = 'PEW-ATE'
         self.__label_pew_bc__  = 'PEW-ATE (BC)'
-        # 
-        self.__preexposure_info__()
-        self.__input_check__()
-        if not self.__check_input_msg__:
-            self.__create_formulas__()
-            # estimate
-            self.__alpha__()
-            self.__ate__()
-            self.__pew_ate__()
-            # collect
-            self.__tidy__()
-        
-
-    # Estimation 
-    # ----------
-    def __ate__(self):
-        if self.family == 'gaussian':
-            self.__est_ate_fit__ = sm.formula.ols(self.formula_naive,
-                                              data=self.data).fit()
-
-        return None
-
-
-    def __pew_ate__(self):
-        # need to run the bootstrap first
-        # print('Computing bootstrap CI. It may take a while...')
-        self.__bootstrap_serial__()
-
-        # estimate (need to pass data)
-        # print('Estimating the model...')
-        self.__ate_pew_estimate__(self.data)
-
-        # collect PEPS BC (PEW BC is computed with PEW)
-        self.__peps_bc__()
-
-
-    def __ate_pew_estimate__(self, data):
-        # compute weights
-        self.__peps__(data)
-        self.__pew__(data)
-        # estimate PEW-ATE
-        self.__ate_pew_dispatcher__(data)
-
-   
-    def __ate_pew_dispatcher__(self, data):
-        if self.estimator in ['PEPS', "both"]:
-            if self.family == 'gaussian':
-                self.__ate_peps_gaussian__( data)
-
-        if self.estimator in ['PEW', "both"] and not self.user_provided_preexposure:
-            if self.family == 'gaussian':
-                self.__ate_pew_gaussian__(data)
-
-                
-    def __ate_peps_gaussian__(self, data):
-        ols = sm.OLS.from_formula
-        data[self.preexposure] = self.pe_status
-        self.__est_peps_fit__ = ols(self.formula_peps, data=data).fit()
-        self.__est_peps_params__ = self.__est_peps_fit__.params
-        self.__est_peps_params_se__ = self.__est_peps_fit__.bse
-        self.__est_peps_params_labels__ =self.__est_peps_fit__.params.index.tolist()
-        
-
-    def __ate_pew_gaussian__(self, data):
-        wls = sm.WLS.from_formula
-        ols = sm.OLS.from_formula
-        
-        data[self.preexposure] = self.pe_status
-        # data['AIRE'] = data[self.exposure]*data[self.preexposure]
-
+        self.__label_aie__  = 'AIE'
+        self.__label_aire__ = 'AIRE'
+        self.__label_aipe__ = 'AIPE'
         # estimate
         # --------
-        data['yw'] = np.array(data[self.outcome].values * self.wi_aie)
-        self.__est_pew_aie_fit__ = ols(self.formula_pew_aie, data=data).fit()
+        self.__alpha__()
+        self.__est_ate__ = self.__ate__(self.data)
+        self.__est_peps__ = self.__peps_ate__(self.data)
+        self.__est_peps_bc__ = self.__peps_ate_bc__(
+            data=data, peps=self.__est_peps__)
 
-        data['yw'] = np.array(data[self.outcome].values * self.wi_aire)
-        self.__est_pew_aire_fit__ = ols(self.formula_pew_aire, data=data).fit()
+        if estimator in ['PEW', 'both'] and not self.user_provided_preexposure:
+            self.__est_pew__ = self.__pew_ate__(
+                data = self.data,
+                pDX  = self.__est_peps__['pDX'],
+                pe_status = self.__est_peps__['pe_status']
+            )
+            self.__est_pew_bc__ = self.__pew_ate_bc__(
+                data = self.data,
+                pDX  = self.__est_peps__['pDX'],
+                pe_status = self.__est_peps__['pe_status']
+            )
+        # # collect
+        # # -------
+        # self.__tidy__()
+        
 
-        data['yw'] = np.array(data[self.outcome].values * (self.wi_aipe))
-        self.__est_pew_aipe_fit__ = ols(self.formula_pew_aipe, data=data).fit()
+    # ATE
+    # ---
+    def __ate__(self, data):
 
-        # estimate (BC)
-        # -------------
-        data['yw'] = np.array(data[self.outcome].values * self.wi_aie_bc)
-        self.__est_pew_aie_bc_fit__ = ols(self.formula_pew_aie, data=data).fit()
+        if self.family == 'gaussian':
+            ols = sm.OLS.from_formula
+            fit= ols(self.formula_naive, data=data).fit()
 
-        data['yw'] = np.array(data[self.outcome].values * self.wi_aire_bc)
-        self.__est_pew_aire_bc_fit__ = ols(self.formula_pew_aire, data=data).fit()
-
-        data['yw'] = np.array(data[self.outcome].values * (self.wi_aipe_bc))
-        self.__est_pew_aipe_bc_fit__ = ols(self.formula_pew_aipe, data=data).fit()
-
-        # collect
-        self.theta_pew_params = np.array([
-            self.__est_pew_aie_fit__.params[self.exposure],
-            self.__est_pew_aipe_fit__.params['Intercept'],
-            self.__est_pew_aire_fit__.params[self.exposure]])
-        self.theta_pew_params_se = np.array([
-            self.__est_pew_aie_fit__.bse[self.exposure],
-            self.__est_pew_aipe_fit__.bse['Intercept'],
-            self.__est_pew_aire_fit__.bse[self.exposure]])
-        # self.theta_pew_params_labels=[self.exposure, 'Intercept', self.exposure]
-        self.theta_pew_params_labels=['AIE', 'AIPE', 'AIRE']
+        res = {
+            "fit"    : fit,
+            "params" : fit.params,
+            "se"     : fit.bse,
+            'low'    : fit.conf_int(alpha=0.05)[0],
+            "high"   : fit.conf_int(alpha=0.05)[1],
+            'pvalue' : fit.pvalues,
+            'labels' : {self.exposure   :"ATE"}
+        }
+            
+        return res
 
 
     # PEPS 
     # ----
+    def __peps_ate__(self, data):
+        pDX = self.__peps__(data)
+        pe_status = self.__peps_status__(pDX)
+        fit = self.__peps_output__(data, pe_status)
+
+        res = {
+            "fit"       : fit,
+            "params"    : fit.params,
+            "se"        : fit.bse,
+            'low'       : fit.conf_int(alpha=0.05)[0],
+            "high"      : fit.conf_int(alpha=0.05)[1],
+            'pvalue'    : fit.pvalues,
+            'labels'    : {self.exposure   :"AIE",
+                           self.preexposure:"AIPE",
+                           self.reexposure :"gamma"},
+            # 
+            'pDX'       : np.array(pDX),
+            'pe_status' : np.array(pe_status),
+        }
+        return res
+
+
     def __peps__(self, data):
-        self.pDX = self.__peps_dispatcher__(data)
-
-        # pre-exposure status indicator (1=pre-treated, 0=not)
-        low  = self.peps_status_rule[0] 
-        high = self.peps_status_rule[1] 
-        pe_status = np.array([np.nan]*len(self.pDX))
-        pe_status[self.pDX <= low] = 0
-        pe_status[self.pDX > high] = 1
-        self.pe_status = pe_status
-
-    
-    def __peps_dispatcher__(self, data):
         if self.user_provided_preexposure:
-            pDX = self.data[self.preexposure]
+            pDX = data[self.preexposure]
 
         elif callable(self.peps_model):
             pDX = self.__peps_user__(data)
@@ -262,7 +219,8 @@ class ate():
             pDX = self.__peps_logit__(data)
 
         else:
-            print(f"\nNote: Function {self.pew_model} not found.! Using default.\n")
+            print(f"\nNote: Function {self.pew_model} "+
+                  "not found.! Using logit to compute PEPS.\n")
             pDX = self.__peps_logit__(data)
 
         return pDX
@@ -283,29 +241,52 @@ class ate():
         return pDX
 
 
+    def __peps_status__(self, pDX):
+        # pre-exposure status indicator (1=pre-treated, 0=not)
+        low  = self.peps_status_rule[0] 
+        high = self.peps_status_rule[1] 
+        pe_status = np.array([np.nan]*len(pDX))
+        pe_status[pDX <= low] = 0
+        pe_status[pDX > high] = 1
+        return pe_status
+
+
+    def __peps_output__(self, data, pe_status):
+        data[self.preexposure] = pe_status
+
+        if self.family=='gaussian':
+            ols = sm.OLS.from_formula
+            fit = ols(self.formula_peps, data=data).fit()
+
+        return fit
+        
+
     # PEPS bias corrected 
     # -------------------
-    def __peps_bc__(self):
+    def __peps_ate_bc__(self, data, peps):
         # tau and alpha dict
-        par_list = self.__peps_bc_collect_par_list__(bootstrap=False)
+        tauEm = peps["params"][self.exposure]
+        tauPm = peps["params"][self.preexposure]
+        tauRm = peps["params"][self.reexposure]
 
-        ncores=int(cpu_count()*(2/3)) if not self.ncores else self.ncores
-        with Pool(processes=ncores) as pool:
-            res = pool.map(self.__peps_bc_compute_wrapper__, par_list)
-        self.__est_peps_bc__ = res
+        pi1m = peps["pe_status"].mean()
+        pi2  = data[self.exposure].mean()
+
+        alpha0 = self.alpha_hat['alpha0'].mean()
+        alpha1 = self.alpha_hat['alpha0'].mean()
+
+        res = self.__peps_ate_bc_compute__(
+            tauEm  = tauEm,
+            tauPm  = tauPm,
+            tauRm  = tauRm,
+            pi2    = pi2,
+            pi1m   = pi1m,
+            alpha0 = alpha0,
+            alpha1 = alpha1)
+        return res
+
             
-        # confidence intervals
-        par_list = self.__peps_bc_collect_par_list__(bootstrap=True)
-        with Pool(processes=ncores) as pool:
-            res = pool.map(self.__peps_bc_compute_wrapper__, par_list)
-        self.__est_peps_bc_boot__ = res
-
-
-    def __peps_bc_compute_wrapper__(self, args):
-        return self.__peps_bc_compute__(**args)
-
-
-    def __peps_bc_compute__(self, tauEm, tauPm, tauRm, pi2, pi1m, alpha0, alpha1):
+    def __peps_ate_bc_compute__(self, tauEm, tauPm, tauRm, pi2, pi1m, alpha0, alpha1):
         sigma2P = self.data[self.preexposure].values.var()
         sigma2E = self.data[self.exposure].values.var()
 
@@ -431,98 +412,75 @@ class ate():
         return phi
 
 
-    def __peps_bc_collect_par_list__(self, bootstrap=False):
-        pi1m = self.data[self.preexposure].mean()
-        pi2  = self.data[self.exposure].mean()
-        pi   = {"pi2"  : pi2, "pi1m" : pi1m}
-
-        tau_m = self.__peps_bc_collect_tau_m__(bootstrap=bootstrap)
-        alpha = self.__peps_bc_collect_alpha__()
-        
-        par_list = [pi | alpha | tau for alpha, tau in it.product(alpha, tau_m)]
-        return par_list
-
-
-    def __peps_bc_collect_tau_m__(self, bootstrap=False):
-        tau_m = []
-        if not bootstrap:
-            tauEm = self.__est_peps_params__[self.exposure]
-            tauPm = self.__est_peps_params__[self.preexposure]
-            tauRm = self.__est_peps_params__[self.reexposure]
-            tau_m += [{"tauEm": tauEm,
-                       "tauPm": tauPm,
-                       "tauRm": tauRm}]
-        else:
-            for tau in self.theta_peps_boot:
-                terms = self.__est_peps_params_labels__ 
-                Em = [i for i, term in enumerate(terms) if term == self.exposure]
-                Pm = [i for i, term in enumerate(terms) if term == self.preexposure]
-                Rm = [i for i, term in enumerate(terms) if term == self.reexposure]
-                tau_m += [{"tauEm": tau[Em][0],
-                           "tauPm": tau[Pm][0],
-                           "tauRm": tau[Rm][0]}]
-        return tau_m
- 
-       
-    def __peps_bc_collect_alpha__(self):
-        if self.__alpha_estimated__:
-            alpha = [{'alpha0': self.alpha_est[:,0].mean(),
-                      'alpha1': self.alpha_est[:,1].mean()}]
-        else:
-            alpha = [{'alpha0':a0, 'alpha1':a1} for a0, a1 in self.alpha_userlist]
-        return alpha
-
-
     # PEW 
     # ---
-    def __pew__(self, data):
-        if self.estimator in ['PEPS', 'both'] or self.user_provided_preexposure:
-            self.wi_peps = [1]*len(self.pe_status)
+    def __pew_ate__(self, data, pDX, pe_status):
+        treated = (data[self.exposure]==1).astype(int)
+        control = (data[self.exposure]==0).astype(int)
 
-        if self.estimator in ['PEW', 'both'] and not self.user_provided_preexposure:
-            treated = (self.data[self.exposure]==1).astype(int)
-            control = (self.data[self.exposure]==0).astype(int)
+        pDyX1 = self.__pew_phat_dispatcher__(data, treated=True, pe_status=pe_status)
+        pDyX0 = self.__pew_phat_dispatcher__(data, treated=False, pe_status=pe_status)
+        pDX   = np.array(pDX)
 
-            # original (pre-bias corrected)
-            # --------
-            self.pDXy1 = self.__pew_phat_dispatcher__(data, treated=True)
-            self.pDXy0 = self.__pew_phat_dispatcher__(data, treated=False)
-            pDXy1 = np.array(self.pDXy1)
-            pDXy0 = np.array(self.pDXy0)
-            pDX   = np.array(self.pDX)
+        # weights
+        wi_aire = \
+            treated * ((1-pDyX1)/(1-pDX)) +\
+            control * ((1-pDyX0)/(1-pDX))
+        wi_aie  = \
+            treated *   (pDyX1  / pDX) +\
+            control * ((1-pDyX0)/(1-pDX))
+        wi_aipe = wi_aire
 
-            # weights
-            self.wi_aire = \
-                treated * ((1-pDXy1)/(1-pDX)) +\
-                control * ((1-pDXy0)/(1-pDX))
-            self.wi_aie  = \
-                treated *   (pDXy1  / pDX) +\
-                control * ((1-pDXy0)/(1-pDX))
-            self.wi_aipe = self.wi_aire
-
-            # bias corrected 
-            # --------------
-            phat = self.__pew_phat_dispatcher__(data)
-            p1X  = np.array(self.pDX)
-
-            # correct bias
-            p1yXD = self.__pew_pD1yXD2__(data, phat, d1=1)
-            p0yXD = self.__pew_pD1yXD2__(data, phat, d1=0)
-
-            w0 = np.array(p0yXD/(1 - p1X))
-            w1 = np.array(p1yXD/(p1X))
-
-            # weights
-            self.wi_aie_bc  = w0
-            self.wi_aire_bc = treated * w1 + control * w0
-            self.wi_aipe_bc = treated * 0  + control * (w1 - w0)
+        fit = self.__pew_ate_dispatcher__(data, pe_status,
+                                          wi_aie, wi_aipe, wi_aire)
+        res = self.__pew_ate_collect__(aie=fit['aie'],
+                                       aipe=fit['aipe'],
+                                       aire=fit['aire'],
+                                       wi_aie=wi_aie,
+                                       wi_aipe=wi_aipe,
+                                       wi_aire=wi_aire,
+                                       pDyX1=pDyX1, pDyX0=pDyX0,
+                                       pDX=pDX)
+        return res
 
 
-    def __pew_pD1yXD2__(self, data, phat, d1):
-        alpha0 = self.alpha_est[:,0].mean()
-        alpha1 = self.alpha_est[:,1].mean()
+    def __pew_ate_bc__(self, data, pDX, pe_status):
+        treated = (data[self.exposure]==1).astype(int)
+        control = (data[self.exposure]==0).astype(int)
 
-        pi1m = data[self.preexposure].mean()
+        phat = self.__pew_phat_dispatcher__(data, pe_status=pe_status)
+
+        pDyX1 = self.__pew_pD1yXD2__(data, phat, d1=1, pe_status=pe_status)
+        pDyX0 = self.__pew_pD1yXD2__(data, phat, d1=0, pe_status=pe_status)
+        pDX   = np.array(pDX)
+
+        w0 = np.array(pDyX0/(1 - pDX))
+        w1 = np.array(pDyX1/(pDX))
+
+        # weights
+        wi_aie  = w0
+        wi_aire = treated * w1 + control * w0
+        wi_aipe = treated * 0  + control * (w1 - w0)
+
+        fit = self.__pew_ate_dispatcher__(data, pe_status,
+                                          wi_aie, wi_aipe, wi_aire)
+        res = self.__pew_ate_collect__(aie=fit['aie'],
+                                       aipe=fit['aipe'],
+                                       aire=fit['aire'],
+                                       wi_aie=wi_aie,
+                                       wi_aipe=wi_aipe,
+                                       wi_aire=wi_aire,
+                                       pDyX1=pDyX1,
+                                       pDyX0=pDyX0,
+                                       pDX=pDX)
+        return res
+
+
+    def __pew_pD1yXD2__(self, data, phat, d1, pe_status):
+        alpha0 = self.alpha_hat['alpha0'].mean()
+        alpha1 = self.alpha_hat['alpha1'].mean()
+
+        pi1m = pe_status.mean()
         
         eta = self.__eta__(alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
         nu  = self.__nu__(alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
@@ -536,59 +494,128 @@ class ate():
         return np.array(p)
         
 
-    def __pew_phat_dispatcher__(self, data, treated=None):
+    def __pew_phat_dispatcher__(self, data, treated=None, pe_status=None):
         # user provided predictive model
         if callable(self.pew_model):
-            pDXy = self.__pew_phat_user__(data, treated)
+            pDXy = self.__pew_phat_user__(data, treated, pe_status)
 
         # package provided models
         elif self.pew_model=='logit':
-            pDXy = self.__pew_phat_logit__(data, treated)
+            pDXy = self.__pew_phat_logit__(data, treated, pe_status)
 
         # neither
         else:
             print(f"\nNote: Function {self.pew_model} not found.! Using default.\n")
-            pDXy = self.__pew_phat_logit__(data, treated)
+            pDXy = self.__pew_phat_logit__(data, treated, pe_status)
 
-        return pDXy
+        return np.array(pDXy)
 
 
-    def __pew_phat_user__(self, data, treated):
+    def __pew_phat_user__(self, data, treated, pe_status):
         return self.pew_model(self.outcome, self.preexposure, self.covars,
-                              data, treated)
+                              data, treated, pe_status)
         
 
-    def __pew_phat_logit__(self, data, treated):
+    def __pew_phat_logit__(self, data, treated, pe_status):
         glm = sm.Logit.from_formula
-        # if not treated:
-        #     data[self.exposure] = 1 - data[self.exposure]
-        data[self.preexposure] = self.pe_status
+        data[self.preexposure] = pe_status
 
-        # original (pre bias corrected) 
-        # -----------------------------
-        # covars = " + ".join(self.covars)
-        # if treated:
-        #     formula = (f"{self.preexposure} ~ {covars} + " +
-        #                f"{self.outcome} + {self.exposure}")
-        # else:
-        #     formula = (f"{self.preexposure} ~ {covars} + " +
-        #                f"{self.outcome} + I(1-{self.exposure})")
         covars = " + ".join(self.covars)
         formula = (f"{self.preexposure} ~ {covars} + " +
                    f"{self.outcome} + {self.exposure}")
-        
-        self.pew_model_fit = glm(formula, data=data).fit(disp=0,
-                                                         method='bfgs')
-        pDXy = np.array(self.pew_model_fit.predict(data).tolist())
-        return pDXy
+        fit = glm(formula, data=data).fit(disp=0, method='bfgs')
+        phat = np.array(fit.predict().tolist())
+        return phat
 
+
+    def __pew_ate_dispatcher__(self, data, pe_status,
+                               wi_aie, wi_aipe, wi_aire):
+        if self.family == 'gaussian':
+            res = self.__pew_ate_gaussian__(data, pe_status,
+                                            wi_aie, wi_aipe, wi_aire)
+        return res
+
+
+    def __pew_ate_gaussian__(self, data, pe_status,
+                             wi_aie, wi_aipe, wi_aire):
+        wls = sm.WLS.from_formula
+        ols = sm.OLS.from_formula
+        
+        data[self.preexposure] = pe_status
+
+        # estimate
+        # --------
+        data['yw_aie']  = np.array(data[self.outcome].values * wi_aie)
+        data['yw_aipe'] = np.array(data[self.outcome].values * wi_aipe)
+        data['yw_aire'] = np.array(data[self.outcome].values * wi_aire)
+
+        fit_aie  = ols(self.formula_pew_aie , data=data).fit()
+        fit_aipe = ols(self.formula_pew_aipe, data=data).fit()
+        fit_aire = ols(self.formula_pew_aire, data=data).fit()
+
+        return {'aie':fit_aie, 'aire':fit_aire, 'aipe':fit_aipe}
+
+
+    def __pew_ate_collect__(self, aie, aipe, aire,
+                            wi_aie, wi_aipe, wi_aire,
+                            pDyX1, pDyX0, pDX):
+        # collect
+        params = pd.Series([
+            aie. params[self.exposure],
+            aipe.params['Intercept'],
+            aire.params[self.exposure]],
+                           index=[self.__label_aie__,
+                                  self.__label_aipe__,
+                                  self.__label_aire__])
+        se = pd.Series([
+            aie. bse[self.exposure],
+            aipe.bse['Intercept'],
+            aire.bse[self.exposure]],
+                       index=[self.__label_aie__,
+                              self.__label_aipe__,
+                              self.__label_aire__])
+        low = pd.Series([
+            aie. conf_int(alpha=0.05).loc[self.exposure, 0],
+            aipe.conf_int(alpha=0.05).loc['Intercept', 0],
+            aire.conf_int(alpha=0.05).loc[self.exposure, 0]],
+                        index=[self.__label_aie__,
+                               self.__label_aipe__,
+                               self.__label_aire__])
+        high = pd.Series([
+            aie. conf_int(alpha=0.05).loc[self.exposure, 1],
+            aipe.conf_int(alpha=0.05).loc['Intercept', 1],
+            aire.conf_int(alpha=0.05).loc[self.exposure, 1]],
+                         index=[self.__label_aie__,
+                                self.__label_aipe__,
+                                self.__label_aire__])
+        res = {
+            'fit'    : {'aie': aie, 'aipe':aipe, 'aire':aire},
+            "params" : params,
+            "se"     : se,
+            'low'    : low,
+            "high"   : high,
+            'pvalue' : np.nan,
+            'labels' : {self.__label_aie__  : self.__label_aie__,
+                        self.__label_aipe__ : self.__label_aipe__,
+                        self.__label_aire__ : self.__label_aire__},
+            #
+            'wi_aie'  : wi_aie,
+            'wi_aipe' : wi_aipe,
+            'wi_aire' : wi_aire,
+            "pDyX1"   : pDyX1, 
+            "pDyX0"   : pDyX0,
+            "pDX"     : pDX
+        }
+        return res
+        
 
     # alpha 
     # -----
     def __alpha__(self):
         if self.user_provided_preexposure or self.alpha is not None:
-            self.__alpha_user_provided__()
             self.__alpha_estimated__ = False
+            self.__alpha_user_provided__()
+
         else:
             self.__alpha_estimated__ = True
             if self.alpha_model=='CV':
@@ -607,10 +634,13 @@ class ate():
 
         ncores = int(cpu_count()*(2/3)) if not self.ncores else self.ncores
         with Pool(self.ncores) as pool:
-            self.alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
-                                      kf.split(self.data_pew))
-        self.alpha_est = np.array(self.alpha_est)
-
+            alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
+                                 kf.split(self.data_pew))
+        
+        alpha_est = np.array(alpha_est)
+        self.alpha_hat = {'alpha0': alpha_est[:,0],
+                          'alpha1': alpha_est[:,1]}
+                          
 
     def __alpha_cv_estimate_wrapper__(self, data_idx):
         return self.__alpha_cv_estimate__(*data_idx)
@@ -636,9 +666,8 @@ class ate():
 
     
     def __alpha_user_provided__(self):
-        comb = list(it.product(self.alpha['alpha0'],
-                               self.alpha['alpha1']))
-        self.alpha_userlist = np.reshape(comb, (len(comb), 2))
+        self.alpha_hat = {'alpha0': np.array(self.alpha['alpha0']),
+                          'alpha1': np.array(self.alpha['alpha1'])}
         
 
     # bootstrap 
@@ -740,9 +769,9 @@ class ate():
         # self.formula_pew_aie  = f"{self.outcome} ~ {self.exposure}    + {covars}"
         # self.formula_pew_aipe = f"{self.outcome} ~ {self.preexposure} + {covars}"
         # self.formula_pew_aire = f"{self.outcome} ~ AIRE + {covars}"
-        self.formula_pew_aie  = f"yw ~ {self.exposure} + {covars}"
-        self.formula_pew_aipe = f"yw ~ {covars}"
-        self.formula_pew_aire = f"yw ~ {self.exposure} + {covars}"
+        self.formula_pew_aie  = f"yw_aie ~ {self.exposure} + {covars}"
+        self.formula_pew_aipe = f"yw_aipe ~ {covars}"
+        self.formula_pew_aire = f"yw_aire ~ {self.exposure} + {covars}"
     
         return None
 
@@ -767,75 +796,42 @@ class ate():
     # Hidden methods
     # ------------
     def __input_check__(self):
-        if self.alpha is not None and not isinstance(self.alpha, dict):
-            self.__check_input_msg__ = '''\
 
-            Error: alpha must either be 'None' or a dict.
-            
-            '''
-            
-        if self.alpha is not None and \
-           ('alpha0' not in self.alpha.keys()) and \
-           ('alpha1' not in self.alpha.keys()) :
-            self.__check_input_msg__ = '''\
+        assert self.alpha is None or isinstance(self.alpha, dict),\
+            "alpha must either be 'None' or a dict."
 
-            Error: alpha must either be 'None' or you must provide
-            both alpha0 and alpha1 in the parameter alpha. See
-            function docstring.
-            
-            '''
-        if self.alpha is not None and \
-           (isinstance(self.alpha['alpha0'], float) or
-            self.alpha['alpha0']==0):
-            self.alpha['alpha0'] = [self.alpha['alpha0']]
+        if self.alpha is not None:
+            assert 'alpha0' in self.alpha.keys() and \
+                'alpha1' in self.alpha.keys(),\
+                '''alpha must either be 'None' or you must provide
+                both alpha0 and alpha1 in the parameter alpha.'''
 
-        if self.alpha is not None and \
-           (isinstance(self.alpha['alpha1'], float) or
-            self.alpha['alpha1']==0):
-            self.alpha['alpha1'] = [self.alpha['alpha1']]
+            assert isinstance(self.alpha['alpha0'], list) and \
+                isinstance(self.alpha['alpha1'], list),\
+                ''' alpha must either be 'None' or you must provide
+                both alpha0 and alpha1 in the parameter alpha. The
+                values must be in a list. '''
 
-        if self.alpha is not None and \
-           (not isinstance(self.alpha['alpha0'], list)) and \
-           (not isinstance(self.alpha['alpha1'], list)):
-            self.__check_input_msg__ = '''\
+            # changing float to list if floats are provide for alpha
+            if (isinstance(self.alpha['alpha0'], float) or
+                self.alpha['alpha0']==0):
+                self.alpha['alpha0'] = [self.alpha['alpha0']]
+            if (isinstance(self.alpha['alpha1'], float) or
+                self.alpha['alpha1']==0):
+                self.alpha['alpha1'] = [self.alpha['alpha1']]
 
-            Error: alpha must either be 'None' or you must provide
-            both alpha0 and alpha1 in the parameter alpha. The
-            values must be in a list. See function docstring.
-            
-            '''
-        if self.user_provided_preexposure and self.estimator=='both':
-            s = '''\
-            Pre-exposure was provided in the data. Parameter 'estimator="both"'
-            will be ignored. Only PEPS will be estimated
-            '''
-            self.estimator='PEPS'
+        if self.user_provided_preexposure:
+            assert self.estimator=='both',\
+                '''Pre-exposure was provided in the data. Parameter 'estimator'
+                must be PEPS.'''
                
-        if self.user_provided_preexposure and self.alpha is None:
-            self.__check_input_msg__ = '''\
-
-            Error: The pre-exposure variable is in the data ('data').
-            You must provide the misclassification probabilities ('alpha').
+            assert self.alpha is not None,\
+                '''The pre-exposure variable is in the data ('data').
+                You must provide the misclassification probabilities ('alpha').'''
             
-            '''
-            
-        elif self.user_provided_preexposure and self.data_pew is not None:
-            self.__check_input_msg__ = '''\
-
-            Error: The pre-exposure sample ('data_pew') was provided,
-            but the pre-exposure variable is already in the data ('data').
-            The pre-exposure sample will be ignored and the estimation
-            will use the pre-exposure variable in the data.
-            
-            '''
-
-        else:
-            self.__check_input_msg__=None
-
-        if self.__check_input_msg__:
-            print(dedent(self.__check_input_msg__))
-
-        return None
+            assert self.data_pew is not None,\
+            '''The pre-exposure sample ('data_pew') was provided,
+            but the pre-exposure variable is already in the data ('data').'''
 
     
     def __repr__(self):
@@ -844,33 +840,31 @@ class ate():
 
 
     def __str__(self):
-        if not self.__check_input_msg__ and self.__alpha_estimated__:
-            # Formula PEPS: {self.formula_peps}
-            # Formula PEW : {self.formula_pew_aie}
-            # Bootstrap   : {self.boot}
-            s = dedent(f'''
-            ===================================================================
-            Pre-exposure Weighted Average Treatment Effect (PEW-ATE) estimation
-            ''')
-            if self.__alpha_estimated__:
-                s += dedent(f'''
-                alpha  : Estimated
-                alpha0 : {self.alpha_est.mean(axis=0)[0]:.2f}
-                alpha1 : {self.alpha_est.mean(axis=0)[1]:.2f}
-                ''')
-            else:
-                s += dedent(f"alpha       : User provided")
-            print(s)
-            print(self.__str_output_table__(estimator=self.__label_ate__))
-            print("\n Effect decomposition:")
-            print(self.__str_output_table__(estimator=self.__label_peps__))
-            print("===================================================================")
-        elif not self.__alpha_estimated__:
-            print('User provided alpha')
-            print(dedent(self.__est_tidy__.to_string()))
-        else:
-            print("No estimation performed.")
-            print(dedent(self.__check_input_msg__))
+        print('TBD')
+        # if self.__alpha_estimated__:
+        #     # Formula PEPS: {self.formula_peps}
+        #     # Formula PEW : {self.formula_pew_aie}
+        #     # Bootstrap   : {self.boot}
+        #     s = dedent(f'''
+        #     ===================================================================
+        #     Pre-exposure Weighted Average Treatment Effect (PEW-ATE) estimation
+        #     ''')
+        #     if self.__alpha_estimated__:
+        #         s += dedent(f'''
+        #         alpha  : Estimated
+        #         alpha0 : {self.alpha_est.mean(axis=0)[0]:.2f}
+        #         alpha1 : {self.alpha_est.mean(axis=0)[1]:.2f}
+        #         ''')
+        #     else:
+        #         s += dedent(f"alpha       : User provided")
+        #     print(s)
+        #     print(self.__str_output_table__(estimator=self.__label_ate__))
+        #     print("\n Effect decomposition:")
+        #     print(self.__str_output_table__(estimator=self.__label_peps__))
+        #     print("===================================================================")
+        # else:
+        #     print('User provided alpha')
+        #     print(dedent(self.__est_tidy__.to_string()))
         return ''
 
 
@@ -1213,34 +1207,5 @@ class ate():
                                     theta['estimate'].values)}
         return coefs
         
-
-
-# Parallel bootstrap won't work under current design because
-#  estimates (peps, pew) are saved in the self. object.
-#  Need o redesign the entire functions to make it work
-#  by passing argument instead of recording them i self.
-
-# def __ate_pew_bootstrap_parallel_run__(self, idx):
-#     data = self.data.iloc[idx].copy()
-#     self.__ate_pew_estimate__(data)
-#     # 
-#     return [self.__est_peps_params__, self.theta_pew_params)
-
-
-# def __ate_pew_bootstrap_parallel__(self):
-#     self.theta_pew_boot = []
-#     self.theta_peps_boot = []
-
-#     ncores = int(cpu_count()/2) if not ncores else ncores
-#     with Pool(ncores) as pool:
-
-#         resamples = [np.random.choice(a=self.data.index,
-#                                       size=len(self.data.index),
-#                                       replace=True)
-#                      for i in range(rep)]
-
-#         # bootstrap
-#         boot_stat_dist = pool.map(
-#             self.__ate_pew_bootstrap_parallel_run__, resamples)
 
 
