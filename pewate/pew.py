@@ -40,13 +40,8 @@ class ate():
             If none, these probabilities are estimated based on
             alpha_model.
             If a dictionary is provided, it must be:
-            {"alpha0":[...], 'alpha1':[...]}
-            Users can provide a list with the known probability of
-            alpha0 and alpha1.
-            If more than one value is provided in each list, the
-            parameters are estimated using all combinations of elements
-            in the lists for alpha0 and alpha1.
-            All values must be between 0 (inclusive) and 1 (exclusive).
+            {"alpha0": <float>, 'alpha1': <float>}
+            The values must be between 0 (inclusive) and 1 (exclusive).
             
         alpha_rep : int
             Number of replications for the cross-validation
@@ -117,50 +112,48 @@ class ate():
         self.pew_model = pew_model
         self.peps_status_rule = peps_status_rule
         # 
-        self.alpha = alpha.copy() if alpha is not None else None
-        self.alpha_model = alpha_model
-        self.alpha_rep = alpha_rep
-        self.alpha_kfold = alpha_kfold
-        self.alpha_seed = alpha_seed
         # 
         self.ncores = ncores
         self.boot_ci_level=boot_ci_level
         self.estimator = estimator
         # 
         self.__preexposure_info__()
-        self.__input_check__()
+        self.__input_check__(alpha, alpha_model, alpha_rep,
+                             alpha_kfold, alpha_seed)
         self.__create_formulas__()
         # estimator labels
-        self.__label_ate__     = 'ATE'
-        self.__label_peps__    = 'PEPS-ATE'
-        self.__label_peps_bc__ = 'PEPS-ATE (BC)'
-        self.__label_pew__     = 'PEW-ATE'
-        self.__label_pew_bc__  = 'PEW-ATE (BC)'
-        self.__label_aie__  = 'AIE'
-        self.__label_aire__ = 'AIRE'
-        self.__label_aipe__ = 'AIPE'
+        self.__label_estimator_ate__     = 'ATE'
+        self.__label_estimator_peps__    = 'PEPS-ATE'
+        self.__label_estimator_peps_bc__ = 'PEPS-ATE (BC)'
+        self.__label_estimator_pew__     = 'PEW-ATE'
+        self.__label_estimator_pew_bc__  = 'PEW-ATE (BC)'
+        self.__label_estimator_aie__     = 'AIE'
+        self.__label_estimator_aire__    = 'AIRE'
+        self.__label_estimator_aipe__    = 'AIPE'
         # estimate
         # --------
-        self.__alpha__()
+        self.__alpha__() if not self.__alpha_provided__ else None
+        alpha = {'alpha0' : self.alpha['alpha0'].mean(),
+                 "alpha1" : self.alpha['alpha1'].mean()}
         self.__est_ate__ = self.__ate__(self.data)
         self.__est_peps__ = self.__peps_ate__(self.data)
-        self.__est_peps_bc__ = self.__peps_ate_bc__(
-            data=data, peps=self.__est_peps__)
-
-        if estimator in ['PEW', 'both'] and not self.user_provided_preexposure:
+        self.__est_peps_bc__ = self.__peps_ate_bc__(data = data,
+                                                    peps = self.__est_peps__,
+                                                    alpha = alpha)
+        if estimator in ['PEW', 'both'] and\
+           not self.__preexposure_provided__:
             self.__est_pew__ = self.__pew_ate__(
                 data = self.data,
                 pDX  = self.__est_peps__['pDX'],
-                pe_status = self.__est_peps__['pe_status']
-            )
+                pe_status = self.__est_peps__['pe_status'])
             self.__est_pew_bc__ = self.__pew_ate_bc__(
                 data = self.data,
                 pDX  = self.__est_peps__['pDX'],
-                pe_status = self.__est_peps__['pe_status']
-            )
-        # # collect
-        # # -------
-        # self.__tidy__()
+                pe_status = self.__est_peps__['pe_status'],
+                alpha = alpha)
+        # collect
+        # -------
+        self.__tidy__()
         
 
     # ATE
@@ -172,13 +165,14 @@ class ate():
             fit= ols(self.formula_naive, data=data).fit()
 
         res = {
-            "fit"    : fit,
-            "params" : fit.params,
-            "se"     : fit.bse,
-            'low'    : fit.conf_int(alpha=0.05)[0],
-            "high"   : fit.conf_int(alpha=0.05)[1],
-            'pvalue' : fit.pvalues,
-            'labels' : {self.exposure   :"ATE"}
+            "fit"       : fit,
+            'parameter' : {self.exposure   :"ATE"},
+            'estimator' : self.__label_estimator_ate__,
+            "estimate"  : fit.params,
+            "se"        : fit.bse,
+            'low'       : fit.conf_int(alpha=0.05)[0],
+            "high"      : fit.conf_int(alpha=0.05)[1],
+            'pvalue'    : fit.pvalues,
         }
             
         return res
@@ -193,14 +187,15 @@ class ate():
 
         res = {
             "fit"       : fit,
-            "params"    : fit.params,
+            'parameter' : {self.exposure   :"AIE",
+                           self.preexposure:"AIPE",
+                           self.reexposure :"gamma"},
+            'estimator' : self.__label_estimator_peps__,
+            "estimate"  : fit.params,
             "se"        : fit.bse,
             'low'       : fit.conf_int(alpha=0.05)[0],
             "high"      : fit.conf_int(alpha=0.05)[1],
             'pvalue'    : fit.pvalues,
-            'labels'    : {self.exposure   :"AIE",
-                           self.preexposure:"AIPE",
-                           self.reexposure :"gamma"},
             # 
             'pDX'       : np.array(pDX),
             'pe_status' : np.array(pe_status),
@@ -209,7 +204,7 @@ class ate():
 
 
     def __peps__(self, data):
-        if self.user_provided_preexposure:
+        if self.__preexposure_provided__:
             pDX = data[self.preexposure]
 
         elif callable(self.peps_model):
@@ -263,17 +258,17 @@ class ate():
 
     # PEPS bias corrected 
     # -------------------
-    def __peps_ate_bc__(self, data, peps):
+    def __peps_ate_bc__(self, data, peps, alpha):
         # tau and alpha dict
-        tauEm = peps["params"][self.exposure]
-        tauPm = peps["params"][self.preexposure]
-        tauRm = peps["params"][self.reexposure]
+        tauEm = peps["estimate"][self.exposure]
+        tauPm = peps["estimate"][self.preexposure]
+        tauRm = peps["estimate"][self.reexposure]
 
         pi1m = peps["pe_status"].mean()
         pi2  = data[self.exposure].mean()
 
-        alpha0 = self.alpha_hat['alpha0'].mean()
-        alpha1 = self.alpha_hat['alpha0'].mean()
+        alpha0 = alpha['alpha0']
+        alpha1 = alpha['alpha1']
 
         res = self.__peps_ate_bc_compute__(
             tauEm  = tauEm,
@@ -320,16 +315,26 @@ class ate():
         tauEc = tauEm + a*tauPc + b*tauRc
 
         tauc = {
-            "pi2": pi2,
-            "pi1m": pi1m,
-            "alpha0": alpha0,
-            "alpha1": alpha1,
-            "tauEm": float(tauEm),
-            "tauPm": float(tauPm),
-            "tauRm": float(tauRm),
-            "tauEc": float(tauEc),
-            "tauPc": float(tauPc),
-            "tauRc": float(tauRc)
+            'fit'       : None,
+            'parameter' : {'tauEc' :"AIE",
+                           'tauPc' :"AIPE",
+                           'tauRc' :"AIRE"},
+            'estimator' : self.__label_estimator_peps_bc__,
+            'estimate' : {
+                "tauEm"  : float(tauEm),
+                "tauPm"  : float(tauPm),
+                "tauRm"  : float(tauRm),
+                "tauEc"  : float(tauEc),
+                "tauPc"  : float(tauPc),
+                "tauRc"  : float(tauRc),
+            },
+            'low'    : np.nan,
+            'high'   : np.nan,
+            'pvalue' : np.nan,
+            "pi2"    : pi2,
+            "pi1m"   : pi1m,
+            "alpha0" : alpha0,
+            "alpha1" : alpha1,
         }
         return tauc
         
@@ -440,18 +445,27 @@ class ate():
                                        wi_aipe=wi_aipe,
                                        wi_aire=wi_aire,
                                        pDyX1=pDyX1, pDyX0=pDyX0,
-                                       pDX=pDX)
+                                       pDX=pDX,
+                                       estimator=self.__label_estimator_pew__,
+                                       alpha0=np.nan,
+                                       alpha1=np.nan
+                                       )
         return res
 
 
-    def __pew_ate_bc__(self, data, pDX, pe_status):
+    def __pew_ate_bc__(self, data, pDX, pe_status, alpha):
         treated = (data[self.exposure]==1).astype(int)
         control = (data[self.exposure]==0).astype(int)
 
+        alpha0 = alpha['alpha0']
+        alpha1 = alpha['alpha1']
+
         phat = self.__pew_phat_dispatcher__(data, pe_status=pe_status)
 
-        pDyX1 = self.__pew_pD1yXD2__(data, phat, d1=1, pe_status=pe_status)
-        pDyX0 = self.__pew_pD1yXD2__(data, phat, d1=0, pe_status=pe_status)
+        pDyX1 = self.__pew_pD1yXD2__(data, phat, d1=1, pe_status=pe_status,
+                                     alpha0=alpha0, alpha1=alpha1)
+        pDyX0 = self.__pew_pD1yXD2__(data, phat, d1=0, pe_status=pe_status,
+                                     alpha0=alpha0, alpha1=alpha1)
         pDX   = np.array(pDX)
 
         w0 = np.array(pDyX0/(1 - pDX))
@@ -464,6 +478,7 @@ class ate():
 
         fit = self.__pew_ate_dispatcher__(data, pe_status,
                                           wi_aie, wi_aipe, wi_aire)
+
         res = self.__pew_ate_collect__(aie=fit['aie'],
                                        aipe=fit['aipe'],
                                        aire=fit['aire'],
@@ -472,14 +487,15 @@ class ate():
                                        wi_aire=wi_aire,
                                        pDyX1=pDyX1,
                                        pDyX0=pDyX0,
-                                       pDX=pDX)
+                                       pDX=pDX,
+                                       estimator=self.__label_estimator_pew_bc__,
+                                       alpha0=alpha0,
+                                       alpha1=alpha1
+                                       )
         return res
 
 
-    def __pew_pD1yXD2__(self, data, phat, d1, pe_status):
-        alpha0 = self.alpha_hat['alpha0'].mean()
-        alpha1 = self.alpha_hat['alpha1'].mean()
-
+    def __pew_pD1yXD2__(self, data, phat, d1, pe_status, alpha0, alpha1):
         pi1m = pe_status.mean()
         
         eta = self.__eta__(alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
@@ -558,73 +574,81 @@ class ate():
 
     def __pew_ate_collect__(self, aie, aipe, aire,
                             wi_aie, wi_aipe, wi_aire,
-                            pDyX1, pDyX0, pDX):
+                            pDyX1, pDyX0, pDX, estimator,
+                            alpha0, alpha1):
         # collect
         params = pd.Series([
             aie. params[self.exposure],
             aipe.params['Intercept'],
             aire.params[self.exposure]],
-                           index=[self.__label_aie__,
-                                  self.__label_aipe__,
-                                  self.__label_aire__])
+                           index=[self.__label_estimator_aie__,
+                                  self.__label_estimator_aipe__,
+                                  self.__label_estimator_aire__])
         se = pd.Series([
             aie. bse[self.exposure],
             aipe.bse['Intercept'],
             aire.bse[self.exposure]],
-                       index=[self.__label_aie__,
-                              self.__label_aipe__,
-                              self.__label_aire__])
+                       index=[self.__label_estimator_aie__,
+                              self.__label_estimator_aipe__,
+                              self.__label_estimator_aire__])
+        pvalue = pd.Series([
+            aie. pvalues[self.exposure],
+            aipe.pvalues['Intercept'],
+            aire.pvalues[self.exposure]],
+                       index=[self.__label_estimator_aie__,
+                              self.__label_estimator_aipe__,
+                              self.__label_estimator_aire__])
         low = pd.Series([
             aie. conf_int(alpha=0.05).loc[self.exposure, 0],
             aipe.conf_int(alpha=0.05).loc['Intercept', 0],
             aire.conf_int(alpha=0.05).loc[self.exposure, 0]],
-                        index=[self.__label_aie__,
-                               self.__label_aipe__,
-                               self.__label_aire__])
+                        index=[self.__label_estimator_aie__,
+                               self.__label_estimator_aipe__,
+                               self.__label_estimator_aire__])
         high = pd.Series([
             aie. conf_int(alpha=0.05).loc[self.exposure, 1],
             aipe.conf_int(alpha=0.05).loc['Intercept', 1],
             aire.conf_int(alpha=0.05).loc[self.exposure, 1]],
-                         index=[self.__label_aie__,
-                                self.__label_aipe__,
-                                self.__label_aire__])
+                         index=[self.__label_estimator_aie__,
+                                self.__label_estimator_aipe__,
+                                self.__label_estimator_aire__])
+
         res = {
-            'fit'    : {'aie': aie, 'aipe':aipe, 'aire':aire},
-            "params" : params,
+            'fit'    : {'aie': aie,
+                        'aipe':aipe,
+                        'aire':aire},
+            'parameter' : {self.__label_estimator_aie__  : self.__label_estimator_aie__,
+                           self.__label_estimator_aipe__ : self.__label_estimator_aipe__,
+                           self.__label_estimator_aire__ : self.__label_estimator_aire__},
+            'estimator' : estimator,
+            "estimate" : params,
             "se"     : se,
             'low'    : low,
             "high"   : high,
-            'pvalue' : np.nan,
-            'labels' : {self.__label_aie__  : self.__label_aie__,
-                        self.__label_aipe__ : self.__label_aipe__,
-                        self.__label_aire__ : self.__label_aire__},
+            'pvalue' : pvalue,
             #
             'wi_aie'  : wi_aie,
             'wi_aipe' : wi_aipe,
             'wi_aire' : wi_aire,
             "pDyX1"   : pDyX1, 
             "pDyX0"   : pDyX0,
-            "pDX"     : pDX
+            "pDX"     : pDX,
+            'alpha0'  : alpha0,
+            'alpha1'  : alpha1,
         }
         return res
         
 
-    # alpha 
+    # alpha
     # -----
     def __alpha__(self):
-        if self.user_provided_preexposure or self.alpha is not None:
-            self.__alpha_estimated__ = False
-            self.__alpha_user_provided__()
+        if self.alpha_model=='CV':
+            self.__alpha_cv__()
 
-        else:
-            self.__alpha_estimated__ = True
-            if self.alpha_model=='CV':
-                self.__alpha_cv__()
-
-            if self.alpha_model=='likekihood':
-                print("Likelihood estimation of alpha not implemented."+
-                      'Using cross-validation.')
-                self.__alpha_cv__()
+        if self.alpha_model=='likekihood':
+            print("Likelihood estimation of alpha not implemented."+
+                  'Using cross-validation.')
+            self.__alpha_cv__()
                 
         
     def __alpha_cv__(self):
@@ -637,10 +661,9 @@ class ate():
             alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
                                  kf.split(self.data_pew))
         
-        alpha_est = np.array(alpha_est)
-        self.alpha_hat = {'alpha0': alpha_est[:,0],
-                          'alpha1': alpha_est[:,1]}
-                          
+        self.alpha = {'alpha0': np.array([a['alpha0'] for a in alpha_est]),
+                      'alpha1': np.array([a['alpha1'] for a in alpha_est])}
+
 
     def __alpha_cv_estimate_wrapper__(self, data_idx):
         return self.__alpha_cv_estimate__(*data_idx)
@@ -662,14 +685,9 @@ class ate():
         alpha0 = np.mean(d1hat[d1==0] == 1)
         alpha1 = np.mean(d1hat[d1==1] == 0)
 
-        return [alpha0, alpha1]
+        return {"alpha0":alpha0, "alpha1":alpha1 }
 
     
-    def __alpha_user_provided__(self):
-        self.alpha_hat = {'alpha0': np.array(self.alpha['alpha0']),
-                          'alpha1': np.array(self.alpha['alpha1'])}
-        
-
     # bootstrap 
     # ---------
     def __bootstrap_serial__(self):
@@ -778,9 +796,9 @@ class ate():
 
     def __preexposure_info__(self):
         if self.preexposure in self.data.columns:
-            self.user_provided_preexposure = True
+            self.__preexposure_provided__ = True
         else:
-            self.user_provided_preexposure = False
+            self.__preexposure_provided__ = False
 
 
     def __get_data__(self, bootstrapping):
@@ -795,33 +813,18 @@ class ate():
 
     # Hidden methods
     # ------------
-    def __input_check__(self):
+    def __input_check__(self, alpha, alpha_model, alpha_rep,
+                        alpha_kfold, alpha_seed):
 
-        assert self.alpha is None or isinstance(self.alpha, dict),\
-            "alpha must either be 'None' or a dict."
-
-        if self.alpha is not None:
-            assert 'alpha0' in self.alpha.keys() and \
-                'alpha1' in self.alpha.keys(),\
-                '''alpha must either be 'None' or you must provide
-                both alpha0 and alpha1 in the parameter alpha.'''
-
-            assert isinstance(self.alpha['alpha0'], list) and \
-                isinstance(self.alpha['alpha1'], list),\
-                ''' alpha must either be 'None' or you must provide
-                both alpha0 and alpha1 in the parameter alpha. The
-                values must be in a list. '''
-
-            # changing float to list if floats are provide for alpha
-            if (isinstance(self.alpha['alpha0'], float) or
-                self.alpha['alpha0']==0):
-                self.alpha['alpha0'] = [self.alpha['alpha0']]
-            if (isinstance(self.alpha['alpha1'], float) or
-                self.alpha['alpha1']==0):
-                self.alpha['alpha1'] = [self.alpha['alpha1']]
-
-        if self.user_provided_preexposure:
-            assert self.estimator=='both',\
+        # alpha 
+        # -----
+        self.__input_check_alpha__(alpha, alpha_model, alpha_rep,
+                                   alpha_kfold, alpha_seed)
+        # 
+        # pre-exposure 
+        # ------------
+        if self.__preexposure_provided__:
+            assert self.estimator=='PEPS',\
                 '''Pre-exposure was provided in the data. Parameter 'estimator'
                 must be PEPS.'''
                
@@ -829,11 +832,48 @@ class ate():
                 '''The pre-exposure variable is in the data ('data').
                 You must provide the misclassification probabilities ('alpha').'''
             
-            assert self.data_pew is not None,\
-            '''The pre-exposure sample ('data_pew') was provided,
-            but the pre-exposure variable is already in the data ('data').'''
+            assert self.data_pew is None,\
+            '''The pre-exposure sample was provided  (argument 'data_pew'),
+            but the pre-exposure variable is already in the data
+            (argument 'data').'''
 
+
+    def __input_check_alpha__(self, alpha, alpha_model, alpha_rep,
+                              alpha_kfold, alpha_seed):
+        if alpha is not None:
+            self.__alpha_provided__ = True
+
+            assert isinstance(alpha, dict),\
+            '''argument alpha must be either 'None' or a dictionary.'''
+
+            assert 'alpha0' in alpha.keys() and \
+                'alpha1' in alpha.keys(),\
+                '''alpha must either be 'None' or you must provide
+                both alpha0 and alpha1 as keys for of dictionary
+                for the argument alpha.'''
+
+            assert isinstance(alpha['alpha0'], float) and \
+                isinstance(alpha['alpha1'], float),\
+                '''The values of alpha must be float'''
+
+            assert 0 <= alpha['alpha0'] < 1 and \
+                0 <= alpha['alpha1'] < 1,\
+                '''The values of alpha must be between 0 (inclusive)
+                and 1 (exclusive)'''
+
+            # if passed all tests, change float to array 
+            self.alpha = {'alpha0' : np.array([alpha['alpha0']]),
+                          'alpha1' : np.array([alpha['alpha1']])}
+
+        else:
+            self.__alpha_provided__ = False
+        
+        self.alpha_model = alpha_model
+        self.alpha_rep   = alpha_rep
+        self.alpha_kfold = alpha_kfold
+        self.alpha_seed  = alpha_seed
     
+
     def __repr__(self):
         print(self)
         return ''
@@ -841,7 +881,7 @@ class ate():
 
     def __str__(self):
         print('TBD')
-        # if self.__alpha_estimated__:
+        # if self.__alpha_provided__:
         #     # Formula PEPS: {self.formula_peps}
         #     # Formula PEW : {self.formula_pew_aie}
         #     # Bootstrap   : {self.boot}
@@ -849,7 +889,7 @@ class ate():
         #     ===================================================================
         #     Pre-exposure Weighted Average Treatment Effect (PEW-ATE) estimation
         #     ''')
-        #     if self.__alpha_estimated__:
+        #     if self.__alpha_provided__:
         #         s += dedent(f'''
         #         alpha  : Estimated
         #         alpha0 : {self.alpha_est.mean(axis=0)[0]:.2f}
@@ -858,9 +898,9 @@ class ate():
         #     else:
         #         s += dedent(f"alpha       : User provided")
         #     print(s)
-        #     print(self.__str_output_table__(estimator=self.__label_ate__))
+        #     print(self.__str_output_table__(estimator=self.__label_estimator_ate__))
         #     print("\n Effect decomposition:")
-        #     print(self.__str_output_table__(estimator=self.__label_peps__))
+        #     print(self.__str_output_table__(estimator=self.__label_estimator_peps__))
         #     print("===================================================================")
         # else:
         #     print('User provided alpha')
@@ -874,7 +914,7 @@ class ate():
             self.__tidy_wide__()
             .filter(['Estimates', "AIE", 'AIPE', 'AIRE', 'gamma', self.exposure])
         )
-        if not self.__alpha_estimated__:
+        if not self.__alpha_provided__:
             s = (
                 s 
                 .assign(alpha0 = lambda col: col['alpha0'].round(2).astype(str))
@@ -883,10 +923,10 @@ class ate():
                           'alpha1':{'nan':na_string}})
             )
 
-        if estimator==self.__label_ate__:
+        if estimator==self.__label_estimator_ate__:
             s = (
                 s 
-                .query(f"Estimates=='{self.__label_ate__}'")
+                .query(f"Estimates=='{self.__label_estimator_ate__}'")
                 .filter(['Estimates', self.exposure]) 
                 .replace({"Estimates": {'ATE':'Averate Treatment Effect (ATE) : '}} ,
                          regex=False, inplace=False)
@@ -897,7 +937,7 @@ class ate():
         else:
             s = (
                 s
-                .query(f"Estimates != '{self.__label_ate__}'")
+                .query(f"Estimates != '{self.__label_estimator_ate__}'")
                 .rename(columns={'Estimates':''})
                 .drop([self.exposure], axis=1)
             )
@@ -909,37 +949,32 @@ class ate():
     # tidy 
     # ----
     def __tidy__(self, *args, **kws):
-        res = pd.DataFrame()
-        columns = {
-            'index'     : 'term',
-            'estimator' : 'estimator',
-            'Coef.'     : 'estimate',
-            'Std.Err.'  : 'Std.Err.',
-            '[0.025'    : 'low',
-            '0.975]'    : 'high',
-            'P>|t|'     : 'pvalue',
-            'alpha0'    : 'alpha0',
-            'alpha1'    :'alpha1'
-        }
+        select = ['parameter',
+                  'estimator',
+                  'estimate',
+                  'se',
+                  'low',
+                  'high',
+                  'pvalue',
+                  'labels',
+                  'alpha0',
+                  'alpha1']
+        
+        ate  = {k:v for k, v in self.__est_ate__.items() if k in select}
+        res  = pd.DataFrame(ate)
 
-        ate      = self.__tidy_ate__(columns)
-        peps     = self.__tidy_peps__(columns)
-        peps_bc  = self.__tidy_peps_bc__(columns)
-        est_tidy = pd.concat([ate, peps, peps_bc])  
+        if self.estimator in ['PEPS', 'both']:
+            peps    = {k:v for k, v in self.__est_peps__.items() if k in select}
+            peps_bc = {k:v for k, v in self.__est_peps_bc__.items() if k in select}
+            res     = pd.concat([res, pd.DataFrame(peps), pd.DataFrame(peps_bc)])
 
         if self.estimator in ['PEW', 'both']:
-            pew     = self.__tidy_pew__(columns)
-            pew_bc  = self.__tidy_pew_bc__(columns)
-            est_tidy     = pd.concat([est_tidy, pew, pew_bc])  
+            pew    = {k:v for k, v in self.__est_pew__.items() if k in select}
+            pew_bc = {k:v for k, v in self.__est_pew_bc__.items() if k in select}
+            res    = pd.concat([res, pd.DataFrame(pew), pd.DataFrame(pew_bc)])
 
-        self.__est_tidy__ = (
-            est_tidy 
-            .filter(columns.values())
-            .sort_values(by=(['estimator', 'term']),  ascending=True)
-        )
-        if self.__alpha_estimated__:
-            self.__tidy_alpha__()
-        
+        self.__est_tidy__ = res.dropna(subset=['parameter'])
+
         return None
         
 
@@ -952,7 +987,7 @@ class ate():
             .reset_index(drop=False)
             .rename(columns={'index':'term'})
             .query(f"term in {aie_aipe_gamma}")
-            .assign(estimator=self.__label_ate__)
+            .assign(estimator=self.__label_estimator_ate__)
             .rename(columns=columns)
         )
         return tab
@@ -960,7 +995,7 @@ class ate():
 
     def __tidy_peps__(self, columns):
         aie_aipe_gamma = list(self.__term_labels__.keys())
-        estimator = self.__label_peps__
+        estimator = self.__label_estimator_peps__
         to_replace = ['Std.Err.', 'low', 'high', 'pvalue']
 
         # point estimates
@@ -999,7 +1034,7 @@ class ate():
 
     def __tidy_peps_bc__(self, columns):
         aie_aipe_gamma = list(self.__term_labels__.keys())
-        estimator = self.__label_peps_bc__
+        estimator = self.__label_estimator_peps_bc__
         to_replace = ['Std.Err.', 'low', 'high', 'pvalue']
 
         # point estimates
@@ -1019,7 +1054,7 @@ class ate():
         ci = self.__tidy_peps_bc_ci__()
 
         # merge
-        if self.__alpha_estimated__:
+        if self.__alpha_provided__:
             on=['term', 'estimator']
         else:
             on=['term', 'estimator', 'alpha0', 'alpha1']
@@ -1029,7 +1064,7 @@ class ate():
 
 
     def __tidy_peps_bc_ci__(self):
-        estimator = self.__label_peps_bc__
+        estimator = self.__label_estimator_peps_bc__
         ci = np.percentile
         tab = pd.DataFrame(self.__est_peps_bc_boot__)
         alpha = 1 - self.boot_ci_level
@@ -1085,19 +1120,19 @@ class ate():
             parameter='AIE',
             term=self.exposure,
             tab=self.__est_pew_aie_fit__,
-            estimator=self.__label_pew__)
+            estimator=self.__label_estimator_pew__)
         aipe = self.__tidy_pew_parameters__(
             columns,
             parameter='AIPE',
             term='Intercept',
             tab=self.__est_pew_aipe_fit__,
-            estimator=self.__label_pew__)
+            estimator=self.__label_estimator_pew__)
         aire = self.__tidy_pew_parameters__(
             columns,
             parameter='AIRE',
             term='d2',
             tab=self.__est_pew_aire_fit__,
-            estimator=self.__label_pew__)
+            estimator=self.__label_estimator_pew__)
 
         res = pd.concat([aie, aipe, aire])
         return res
@@ -1109,21 +1144,21 @@ class ate():
             parameter='AIE',
             term=self.exposure,
             tab=self.__est_pew_aie_bc_fit__,
-            estimator=self.__label_pew_bc__,
+            estimator=self.__label_estimator_pew_bc__,
             bootstrap=True)
         aipe = self.__tidy_pew_parameters__(
             columns,
             parameter='AIPE',
             term='Intercept',
             tab=self.__est_pew_aipe_bc_fit__,
-            estimator=self.__label_pew_bc__,
+            estimator=self.__label_estimator_pew_bc__,
             bootstrap=True)
         aire = self.__tidy_pew_parameters__(
             columns,
             parameter='AIRE',
             term='d2',
             tab=self.__est_pew_aire_bc_fit__,
-            estimator=self.__label_pew_bc__,
+            estimator=self.__label_estimator_pew_bc__,
             bootstrap=True)
 
         res = pd.concat([aie, aipe, aire])
@@ -1190,11 +1225,21 @@ class ate():
 
     # User methods 
     # ------------
+    def prop_preexposed(self):
+        # Estimated pre-exposure
+        pi1m = peps["pe_status"].mean()
+        alpha0 = self.alpha['alpha0'].mean()
+        alpha1 = self.alpha['alpha1'].mean()
+
+        pi1 = (pi1m - alpha0) / (1 - alpha0 - alpha1)
+        return 
+        
+
     def summary(self):
         pass
 
 
-    def get_tidy_results(self, wide=False):
+    def tidy(self, wide=False):
         tab = self.__est_tidy__ if not wide else self.__tidy_wide__()
         return tab
 

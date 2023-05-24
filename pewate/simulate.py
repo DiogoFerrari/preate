@@ -26,8 +26,8 @@ class data():
         tau   a dict with the values of exposure, pre-exposure and
               re-exposure effects to use in the data generating
               process. Dict keys must be tau.aie (exposure effect),
-              tau.aipe (pre-exposure effect), and tau.aire (re-expo-
-              sure effect). Values must be numbers.
+              tau.aipe (pre-exposure effect), and gamma (re-expo-
+              sure-exosure interaction effect). Values must be numbers.
               If None, it is randomly generated.
              
 
@@ -73,7 +73,8 @@ class data():
         if not tau:
             tau = {'aie'  : runif(-2, 2, 1)[0],
                    'aipe' : runif(-2, 2, 1)[0],
-                   'aire' : runif(-2, 2, 1)[0]}
+                   'gamma': runif(-2, 2, 1)[0]}
+        tau['aire'] = tau['gamma'] + tau['aie'] + tau['aipe']
 
         alpha = kws.get("alpha", False) 
         if not alpha:
@@ -122,7 +123,7 @@ class data():
 
         # outcome
         e = rnorm(size=n, loc=0, scale=1).reshape(n, 1)
-        y = d2*tau['aie'] + d1*tau['aipe'] + d1*d2*tau['aire'] +\
+        y = d2*tau['aie'] + d1*tau['aipe'] + d1*d2*tau['gamma'] +\
             np.dot(X, beta) + e
 
         # experiment data
@@ -278,16 +279,16 @@ class data():
 
     def tidy(self, wide=True):
         res={}
-        for par_group, pars  in self.parameters.items():
-            if isinstance(pars, dict):
-                for par, value in pars.items():
-                    if par_group=='alpha':
-                        label = f"{par}"
-                    elif par_group=='tau':
-                        label = f"{par_group}_{par}"
-                    else:
-                        label = f"{par_group}{par}"
-                    res[label] = [value]
+        for parameter, values  in self.parameters.items():
+
+            if parameter in ['alpha', 'tau']:
+                for par, value in values.items():
+                    res[par] = [value]
+
+            elif parameter in ['beta', 'zeta']:
+                for i, value in values.items():
+                    res[f"{parameter}{i}"] = value
+
         res=pd.DataFrame(res)
         if wide:
             res=res.melt(value_vars=res.columns,
@@ -306,36 +307,37 @@ class data():
 
         estimates_esternal a pandas DataFrame whose column names
                            are the same as in the one returned by
-                           the method get_tidy_results() of the
+                           the method tidy() of the
                            object returned by the method ate()
 
 
         '''
-        ate_aie = (
-            self.tidy()  
-            .query(f"parameter=='tau_aie'")
-            .replace({"tau_aie":estimates.exposure})
-        )
-        true = (
-            self.tidy()  
-            .replace({'tau_aie':"AIE",
-                      'tau_aipe':"AIPE",
-                      'tau_aire':"AIRE"})
-            .append(ate_aie)
-        )
-        res = estimates.get_tidy_results().drop(['alpha0', 'alpha1'], axis=1)
+        # ate_aie = (
+        #     self.tidy()  
+        #     .query(f"parameter=='tau_aie'")
+        #     .replace({"tau_aie":estimates.exposure})
+        # )
+        true_ate=pd.DataFrame([{'parameter':'ATE',
+                                'true':self.parameters['tau']['aie']}])
+        true = self.tidy().replace({'aie'  :"AIE",
+                                    'aipe' :"AIPE",
+                                    'aire' :"AIRE",
+                                    'gamma':"gamma"})
+        true = pd.concat([true, true_ate])
 
+        res = estimates.tidy().drop(['alpha0', 'alpha1'], axis=1)
         if isinstance(estimates_external, pd.DataFrame):
             res = pd.concat([res, estimates_external])
         # 
         res = (
             res
-            .merge(true, how='left', right_on=['parameter'], left_on=['term'] )
+            .merge(true, how='left', on=['parameter'] )
             .assign(error = lambda col:  col['estimate'] - col['true'])
         )
 
-        # include error for alpha
-        if not estimates.user_provided_preexposure and \
+        # alpha 
+        # -----
+        if not estimates.__preexposure_provided__ and \
            isinstance(estimates.data_pew, pd.DataFrame):
             glm = sm.Logit.from_formula
             # Manual check (alpha truly produced during the estimation)
@@ -351,19 +353,26 @@ class data():
             alpha1_true = (d1hat[d1==1]==0).mean()
             alpha_true  = pd.DataFrame({"alpha0":alpha0_true,
                                         "alpha1":alpha1_true},
-                                       index=[0]).melt(value_name='True')
-            alpha  = pd.DataFrame({
-                'term': ['alpha0', 'alpha1'],
-                'estimator': [estimates.alpha_model]*2,
-                'estimate' : estimates.alpha_est.mean(axis=0),
-                "Std.Err." : estimates.alpha_est.std(axis=0),
-                'low'      : estimates.alpha_est.min(axis=0),
-                'high'     : estimates.alpha_est.max(axis=0),
-                'true'     : [alpha0_true, alpha1_true]
-            }). assign(error = lambda col: col['estimate'] - col['true'])
+                                       index=[0]).melt(value_name='true',
+                                                       var_name='parameter')
+
+            alpha  = (
+                pd.DataFrame({
+                    'parameter' : {'alpha0':'alpha0', "alpha1":'alpha1'},
+                    'estimate'  : {k:np.mean(x) for k, x  in estimates.alpha.items()},
+                    'se'        : {k:np.std(x) for k, x  in estimates.alpha.items()},
+                    'low'       : {k:np.percentile(x, q=2.5, axis=0)
+                                   for k, x  in estimates.alpha.items()},
+                    'high'      : {k:np.percentile(x, q=97.5, axis=0)
+                                   for k, x  in estimates.alpha.items()},
+                })
+                .merge(alpha_true)
+                .assign(error = lambda col: col['estimate'] - col['true'])
+            )
             res = pd.concat([res, alpha]).reset_index(drop=True)
 
         # coverage
+        # --------
         res = res.assign(coverage = lambda col:
                          [int(low < true < high)
                           for low, true, high
