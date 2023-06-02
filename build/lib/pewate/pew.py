@@ -112,7 +112,6 @@ class ate():
         self.pew_model = pew_model
         self.peps_status_rule = peps_status_rule
         # 
-        # 
         self.ncores = ncores
         self.boot_ci_level=boot_ci_level
         self.estimator = estimator
@@ -130,13 +129,18 @@ class ate():
         self.__label_estimator_aie__     = 'AIE'
         self.__label_estimator_aire__    = 'AIRE'
         self.__label_estimator_aipe__    = 'AIPE'
+        # 
+        self.alpha_model = alpha_model
+        self.alpha_rep   = alpha_rep
+        self.alpha_kfold = alpha_kfold
+        self.alpha_seed  = alpha_seed
+        self.alpha       = self.__alpha__(alpha) 
         # estimate
         # --------
-        self.__alpha__() if not self.__alpha_provided__ else None
-        alpha = {'alpha0' : self.alpha['alpha0'].mean(),
-                 "alpha1" : self.alpha['alpha1'].mean()}
         self.__est_ate__ = self.__ate__(self.data)
         self.__est_peps__ = self.__peps_ate__(self.data)
+        alpha = {'alpha0' : self.alpha['alpha0'].mean(),
+                 "alpha1" : self.alpha['alpha1'].mean()}
         self.__est_peps_bc__ = self.__peps_ate_bc__(data = data,
                                                     peps = self.__est_peps__,
                                                     alpha = alpha)
@@ -151,6 +155,9 @@ class ate():
                 pDX  = self.__est_peps__['pDX'],
                 pe_status = self.__est_peps__['pe_status'],
                 alpha = alpha)
+        # CI 
+        # --
+        self.__bootstrap__()
         # collect
         # -------
         self.__tidy__()
@@ -166,7 +173,7 @@ class ate():
 
         res = {
             "fit"       : fit,
-            'parameter' : {self.exposure   :"ATE"},
+            'parameter' : {self.exposure   :"AIE"},
             'estimator' : self.__label_estimator_ate__,
             "estimate"  : fit.params,
             "se"        : fit.bse,
@@ -228,10 +235,9 @@ class ate():
     
     def __peps_logit__(self, data):
         glm = sm.Logit.from_formula
-        covars = " + ".join(self.covars)
-        formula = f"{self.preexposure} ~ {covars}"
-        self.peps_model_fit = glm(formula, data=self.data_pew).fit(
-            disp=0, method='bfgs')
+        self.peps_model_fit = glm(self.formula_peps,
+                                  data=self.data_pew).fit(
+                                  disp=0, method='bfgs')
         pDX = self.peps_model_fit.predict(data)
         return pDX
 
@@ -251,7 +257,7 @@ class ate():
 
         if self.family=='gaussian':
             ols = sm.OLS.from_formula
-            fit = ols(self.formula_peps, data=data).fit()
+            fit = ols(self.formula_peps_ate, data=data).fit()
 
         return fit
         
@@ -318,7 +324,7 @@ class ate():
             'fit'       : None,
             'parameter' : {'tauEc' :"AIE",
                            'tauPc' :"AIPE",
-                           'tauRc' :"AIRE"},
+                           'tauRc' :"gamma"},
             'estimator' : self.__label_estimator_peps_bc__,
             'estimate' : {
                 "tauEm"  : float(tauEm),
@@ -328,6 +334,7 @@ class ate():
                 "tauPc"  : float(tauPc),
                 "tauRc"  : float(tauRc),
             },
+            'se'     : np.nan,
             'low'    : np.nan,
             'high'   : np.nan,
             'pvalue' : np.nan,
@@ -641,16 +648,30 @@ class ate():
 
     # alpha
     # -----
-    def __alpha__(self):
+    def __alpha__(self, alpha=None):
+        if not alpha:
+            alpha = self.__alpha_estimate__()
+        else:
+            # alpha0 and alpha1, if provided, must contain float values.
+            # Change it to array to match format of estimated alpha
+            # to make all function computation standard
+            alpha = {'alpha0' : np.array([alpha['alpha0']]),
+                     'alpha1' : np.array([alpha['alpha1']])}
+        return alpha
+
+
+    def __alpha_estimate__(self):
         if self.alpha_model=='CV':
-            self.__alpha_cv__()
+            alpha = self.__alpha_cv__()
 
         if self.alpha_model=='likekihood':
             print("Likelihood estimation of alpha not implemented."+
                   'Using cross-validation.')
-            self.__alpha_cv__()
-                
+            alpha = self.__alpha_cv__()
+
+        return alpha
         
+
     def __alpha_cv__(self):
         kf = RepeatedKFold(n_splits=self.alpha_kfold,
                            n_repeats=self.alpha_rep,
@@ -661,8 +682,10 @@ class ate():
             alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
                                  kf.split(self.data_pew))
         
-        self.alpha = {'alpha0': np.array([a['alpha0'] for a in alpha_est]),
-                      'alpha1': np.array([a['alpha1'] for a in alpha_est])}
+        alpha = {'alpha0': np.array([a['alpha0'] for a in alpha_est]),
+                 'alpha1': np.array([a['alpha1'] for a in alpha_est])}
+
+        return alpha
 
 
     def __alpha_cv_estimate_wrapper__(self, data_idx):
@@ -690,86 +713,56 @@ class ate():
     
     # bootstrap 
     # ---------
-    def __bootstrap_serial__(self):
-        self.theta_pew_boot = []
-        self.theta_pew_se_boot = []
-        self.theta_peps_boot = []
-        self.theta_peps_se_boot = []
-        # bootstrap
-        for i in range(self.boot):
+    def __bootstrap__(self):
+        ncores = int(cpu_count()/2) if not self.ncores else self.ncores
+        idx = self.data.index
+        with Pool(ncores) as pool:
+            resamples = [np.random.choice(a=idx, size=len(idx), replace=True)
+                         for i in range(self.boot)]
+            stat_boot = pool.map(self.__bootstrap_run__, resamples)
 
-            data = self.__get_data__(bootstrapping=True)
-            self.__ate_pew_estimate__(data)
+        self.__bootstrap_ci__(stat_boot)
 
-            self.theta_peps_boot.append(self.__est_peps_params__)
-            self.theta_peps_se_boot.append(self.__est_peps_params_se__)
-            if self.estimator in ['PEW', 'both']:
-                self.theta_pew_boot.append(self.theta_pew_params)
-                self.theta_pew_se_boot.append(self.theta_pew_params_se)
 
-        # converting to array
-        self.theta_peps_boot    = np.array(self.theta_peps_boot)
-        self.theta_peps_se_boot = np.array(self.theta_peps_se_boot)
-        if self.estimator in ['PEW', 'both']:
-            self.theta_pew_boot    = np.array(self.theta_pew_boot)
-            self.theta_pew_se_boot = np.array(self.theta_pew_se_boot)
+    def __bootstrap_run__(self, idx):
+        df = self.data.iloc[idx].copy()
+        alpha = {'alpha0' : self.alpha['alpha0'].mean(),
+                 "alpha1" : self.alpha['alpha1'].mean()}
+        est_peps = self.__peps_ate__(df)
+        est_peps_bc = self.__peps_ate_bc__(data=df, peps=est_peps,
+                                           alpha=alpha)
+        res = {'peps'   : est_peps['estimate'],
+               'peps_bc': est_peps_bc['estimate']}
 
-        # compute statistics
-        self.__bootstrap_ci__()
-        self.__bootstrap_std_err__()
-        self.__bootsrap_pvalue__()
+        return res
+ 
 
-    
-    def __bootstrap_ci__(self):
+    def __bootstrap_ci__(self, stat_boot):
         ci = np.percentile
         alpha = 1-self.boot_ci_level
-        method = self.boot_ci
 
-        # TB implemented
-        if method=='BCa':
-            print("BCa interval not implemented yet. Using percentile.")
-            method='Percentile'
+        peps, peps_bc = [],[]
+        for est in stat_boot :
+            peps += [est['peps']]
+            peps_bc += [est['peps_bc']]
 
-        if method=='Percentile':
-            if self.estimator in ['PEPS', 'both']:
-                t = self.theta_peps_boot
-                self.theta_peps_boot_ci_high = pd.Series(
-                    ci(t, q=100*(1-alpha/2), axis=0),
-                    index = self.__est_peps_params_labels__ )
-                self.theta_peps_boot_ci_low  =pd.Series(
-                    ci(t, q=100*(alpha/2), axis=0),
-                    index = self.__est_peps_params_labels__ )
+        self.__est_peps__['boot'] = peps
+        self.__est_peps__['boot_se'] = (pd.DataFrame(peps).apply(
+            lambda col: col.std(axis=0)))
+        self.__est_peps__['boot_low'] = (pd.DataFrame(peps).apply(
+            lambda col: ci(col, q=100*(alpha/2), axis=0)))
+        self.__est_peps__['boot_high'] = (pd.DataFrame(peps).apply(
+            lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
 
-            if self.estimator in ['PEW', 'both']:
-                t = self.theta_pew_boot
-                self.theta_pew_boot_ci_high =pd.Series(
-                    ci(t, q=100*(1-alpha/2), axis=0),
-                    index = self.theta_pew_params_labels)
-                self.theta_pew_boot_ci_low  =pd.Series(
-                    ci(t, q=100*(alpha/2), axis=0),
-                    index = self.theta_pew_params_labels)
+        self.__est_peps_bc__['boot'] = peps_bc
+        self.__est_peps_bc__['boot_se'] = (pd.DataFrame(peps_bc).apply(
+            lambda col: col.std(axis=0)))
+        self.__est_peps_bc__['boot_low'] = (pd.DataFrame(peps_bc).apply(
+            lambda col: ci(col, q=100*(alpha/2), axis=0)))
+        self.__est_peps_bc__['boot_high'] = (pd.DataFrame(peps_bc).apply(
+            lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
 
 
-    def __bootstrap_std_err__(self):
-
-        if self.estimator in ['PEPS', 'both']:
-            t = self.theta_peps_boot
-            self.theta_peps_boot_stderr = np.std(t, axis=0)
-
-        if self.estimator in ['PEW', 'both']:
-            t = self.theta_pew_boot
-            self.theta_pew_boot_stderr = np.std(t, axis=0)
-
-    
-    def __bootsrap_pvalue__(self):
-        B = self.boot
-        if self.estimator in ['PEPS', 'both']:
-            self.theta_peps_boot_pvalue = np.nan 
-
-        if self.estimator in ['PEW', 'both']:
-            self.theta_pew_boot_pvalue = np.nan
-        
-    
     # Ancillary functions 
     # -------------------
     def __create_formulas__(self):
@@ -780,9 +773,13 @@ class ate():
 	------
            A string with the regression formula
         ''' 
+
+        covars = " + ".join(self.covars)
+
         covars = " + ".join(self.covars) 
         self.formula_naive = f"{self.outcome} ~ {self.exposure} + {covars}"
-        self.formula_peps  = f"{self.outcome} ~ " + \
+        self.formula_peps  = f"{self.preexposure} ~ {covars}"
+        self.formula_peps_ate  = f"{self.outcome} ~ " + \
             f"{self.exposure}*{self.preexposure} + {covars}"
         # self.formula_pew_aie  = f"{self.outcome} ~ {self.exposure}    + {covars}"
         # self.formula_pew_aipe = f"{self.outcome} ~ {self.preexposure} + {covars}"
@@ -828,7 +825,7 @@ class ate():
                 '''Pre-exposure was provided in the data. Parameter 'estimator'
                 must be PEPS.'''
                
-            assert self.alpha is not None,\
+            assert alpha is not None,\
                 '''The pre-exposure variable is in the data ('data').
                 You must provide the misclassification probabilities ('alpha').'''
             
@@ -861,18 +858,9 @@ class ate():
                 '''The values of alpha must be between 0 (inclusive)
                 and 1 (exclusive)'''
 
-            # if passed all tests, change float to array 
-            self.alpha = {'alpha0' : np.array([alpha['alpha0']]),
-                          'alpha1' : np.array([alpha['alpha1']])}
-
         else:
             self.__alpha_provided__ = False
         
-        self.alpha_model = alpha_model
-        self.alpha_rep   = alpha_rep
-        self.alpha_kfold = alpha_kfold
-        self.alpha_seed  = alpha_seed
-    
 
     def __repr__(self):
         print(self)
@@ -880,31 +868,54 @@ class ate():
 
 
     def __str__(self):
-        print('TBD')
-        # if self.__alpha_provided__:
-        #     # Formula PEPS: {self.formula_peps}
-        #     # Formula PEW : {self.formula_pew_aie}
-        #     # Bootstrap   : {self.boot}
-        #     s = dedent(f'''
-        #     ===================================================================
-        #     Pre-exposure Weighted Average Treatment Effect (PEW-ATE) estimation
-        #     ''')
-        #     if self.__alpha_provided__:
-        #         s += dedent(f'''
-        #         alpha  : Estimated
-        #         alpha0 : {self.alpha_est.mean(axis=0)[0]:.2f}
-        #         alpha1 : {self.alpha_est.mean(axis=0)[1]:.2f}
-        #         ''')
-        #     else:
-        #         s += dedent(f"alpha       : User provided")
-        #     print(s)
-        #     print(self.__str_output_table__(estimator=self.__label_estimator_ate__))
-        #     print("\n Effect decomposition:")
-        #     print(self.__str_output_table__(estimator=self.__label_estimator_peps__))
-        #     print("===================================================================")
-        # else:
-        #     print('User provided alpha')
-        #     print(dedent(self.__est_tidy__.to_string()))
+        tab = (
+            self
+            .tidy()
+            .round(2)
+            .assign(estimate = lambda col:
+                    [f"{est} ({low}, {high})" for est, low, high in
+                     zip(col['estimate'], col['low'], col['high'])])
+            .filter(['parameter', 'estimator', 'estimate'])
+        )
+        ate = str(tab.query(f"estimator=='ATE'").estimate.values[0])
+        peps =  (
+            tab
+            .query(f"estimator!='ATE'")
+            .pivot(index='parameter', columns='estimator',
+                   values='estimate')
+            .reset_index(drop=False)
+            .rename({'parameter':''}, axis=1)
+            .to_string(index=False)
+        )
+
+
+        alpha_type = "Estimated" if not self.__alpha_provided__ \
+            else "User provided"
+        alpha0 = self.alpha['alpha0'].mean()
+        alpha1 = self.alpha['alpha1'].mean()
+
+        pi1m = self.__est_peps__['pe_status'].mean()
+        pi1  = (pi1m - alpha0) / (1 - alpha0 - alpha1)
+
+        peps_model = {self.formula_peps_ate}
+        boot       = self.boot
+
+        s = dedent(f'''
+        ===================================================================
+        Pre-exposure Predicted Status Average Treatment Effect (PEPS-ATE)
+
+        Pre-exposure misclassification rate (alpha): {alpha_type}
+        False positive (alpha0): {alpha0:.4f}
+        False negative (alpha1): {alpha1:.4f}
+
+        Estimated pre-exposure proportion (pi1): {pi1:.2f}
+
+        Average Treatment Effect (ATE): {ate}
+        ''')
+        print(s)
+        print(peps)
+        print("===================================================================")
+        print("Bootstrap: {boot}")
         return ''
 
 
@@ -948,7 +959,16 @@ class ate():
 
     # tidy 
     # ----
-    def __tidy__(self, *args, **kws):
+    def __tidy__(self, ci='boot', *args, **kws):
+        '''
+        Input
+        -----
+        ci  : str
+            If "boot", returns only bootstrap confidence intervals
+              for the PE-ATE
+            If "both", returns the bootstrap  confidence intervals and
+              the "naive" invervals from OLS estimates
+        '''
         select = ['parameter',
                   'estimator',
                   'estimate',
@@ -960,16 +980,40 @@ class ate():
                   'alpha0',
                   'alpha1']
         
+        # collect relevant info (listed in select)
         ate  = {k:v for k, v in self.__est_ate__.items() if k in select}
         peps    = {k:v for k, v in self.__est_peps__.items() if k in select}
         peps_bc = {k:v for k, v in self.__est_peps_bc__.items() if k in select}
 
-        res    = pd.concat([pd.DataFrame(ate), pd.DataFrame(peps), pd.DataFrame(peps_bc)])
-
         if self.estimator in ['PEW', 'both']:
             pew    = {k:v for k, v in self.__est_pew__.items() if k in select}
             pew_bc = {k:v for k, v in self.__est_pew_bc__.items() if k in select}
-            res    = pd.concat([res, pd.DataFrame(pew), pd.DataFrame(pew_bc)])
+
+        # Select the CI to use
+        if ci=='boot':
+            peps['se'] = self.__est_peps__['boot_se']
+            peps['low'] = self.__est_peps__['boot_low']
+            peps['high'] = self.__est_peps__['boot_high']
+
+            peps_bc['se'] = self.__est_peps_bc__['boot_se']
+            peps_bc['low'] = self.__est_peps_bc__['boot_low']
+            peps_bc['high'] = self.__est_peps_bc__['boot_high']
+
+            if self.estimator in ['PEW', 'both']:
+                pew['se'] = self.__est_pew__['boot_se']
+                pew['low'] = self.__est_pew__['boot_low']
+                pew['high'] = self.__est_pew__['boot_high']
+
+                pew_bc['se'] = self.__est_pew_bc__['boot_se']
+                pew_bc['low'] = self.__est_pew_bc__['boot_low']
+                pew_bc['high'] = self.__est_pew_bc__['boot_high']
+
+        # tidy
+        res = pd.concat([pd.DataFrame(ate),
+                         pd.DataFrame(peps),
+                         pd.DataFrame(peps_bc)])
+        if self.estimator in ['PEW', 'both']:
+            res = pd.concat([res, pd.DataFrame(pew), pd.DataFrame(pew_bc)])
 
         self.__est_tidy__ = res.dropna(subset=['parameter'])
 
@@ -1016,7 +1060,7 @@ class ate():
         
 
     def summary(self):
-        pass
+        print(self)
 
 
     def tidy(self, wide=False):
