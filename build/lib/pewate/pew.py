@@ -266,9 +266,9 @@ class ate():
     # -------------------
     def __peps_ate_bc__(self, data, peps, alpha):
         # tau and alpha dict
-        tauEm = peps["estimate"][self.exposure]
-        tauPm = peps["estimate"][self.preexposure]
-        tauRm = peps["estimate"][self.reexposure]
+        tauEm = float(peps["estimate"][self.exposure])
+        tauPm = float(peps["estimate"][self.preexposure])
+        tauRm = float(peps["estimate"][self.reexposure])
 
         pi1m = peps["pe_status"].mean()
         pi2  = data[self.exposure].mean()
@@ -305,20 +305,23 @@ class ate():
         rhoR  = self.__rhoR__(pi2=pi2, sigma2P=sigma2P, sigma2E=sigma2E,
                               eta=eta, nu=nu, Phi=Phi, rhoPX=rhoPX, phi=phi, Psi=Psi)
 
-        a = np.dot(W[0], rhoP)
-        b = np.dot(W[0], rhoR)
+        a = float(np.dot(W[0], rhoP))
+        b = float(np.dot(W[0], rhoR))
 
-        c = np.dot(W[1], rhoP)
-        d = np.dot(W[1], rhoR)
+        c = float(np.dot(W[1], rhoP))
+        d = float(np.dot(W[1], rhoR))
 
-        e = np.dot(W[2], rhoP)
-        f = np.dot(W[2], rhoR)
+        e = float(np.dot(W[2], rhoP))
+        f = float(np.dot(W[2], rhoR))
 
         # bias corrected estimates
         # ------------------------
-        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
-        tauEc = tauEm + a*tauPc + b*tauRc
+        tauEc = self.__tauEc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
+        tauRc = self.__tauRc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
+        tauPc = self.__tauPc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
+        # tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        # tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
+        # tauEc = tauEm + a*tauPc + b*tauRc
 
         tauc = {
             'fit'       : None,
@@ -327,12 +330,12 @@ class ate():
                            'tauRc' :"gamma"},
             'estimator' : self.__label_estimator_peps_bc__,
             'estimate' : {
-                "tauEm"  : float(tauEm),
-                "tauPm"  : float(tauPm),
-                "tauRm"  : float(tauRm),
-                "tauEc"  : float(tauEc),
-                "tauPc"  : float(tauPc),
-                "tauRc"  : float(tauRc),
+                "tauEm"  : tauEm,
+                "tauPm"  : tauPm,
+                "tauRm"  : tauRm,
+                "tauEc"  : tauEc,
+                "tauPc"  : tauPc,
+                "tauRc"  : tauRc,
             },
             'se'     : np.nan,
             'low'    : np.nan,
@@ -344,8 +347,46 @@ class ate():
             "alpha1" : alpha1,
         }
         return tauc
-        
 
+    
+    def __tauEc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
+        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
+        tauEc = tauEm + a*tauPc + b*tauRc
+        return float(tauEc)
+
+        
+    def __tauRc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
+        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        return float(tauRc)
+
+        
+    def __tauPc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
+        # tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        # tauPc = (1/a) * (tauEc - tauEm - b*tauRc)
+        # tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
+        # g = 1/(1-c)
+        # h = d/(1-c)
+        # i = 1/(1-f)
+        # j = e/(1-f)
+
+        # hj = h*j
+        # hi = h*i
+
+        # tauPc = (1/(1 - hj)) * (g*tauPm + hi * tauRm)
+
+        # tauPc = ( (1/(1-c)) * tauPm + (d/((1-c)*(1-f))) * tauRm ) *\
+        #     ( ((1-c)*(1-f))/((1-c)*(1-f) - d*e) )
+            
+        # tauPc = ( ( 1 - (d*e)/((1-c)*(1-f)) )**(-1) ) * ( (1/(1-c))*tauPm + (d/(1-c)*(1-f))*tauRm )
+        # tauPc = ( tauPm + (d/(1-f))*tauRm ) * ( (1-f) /((1-c)*(1-f) - d*e) )
+        # tauPc =  (1/a) * ( tauEc - tauEm - b*tauRc)
+
+        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
+        return float(tauPc)
+
+    
     def __rhoP__(self, pi2, sigma2P, eta, nu, Phi, rhoPX):
         rho1 = 0
         rho2 = float( (eta + nu) * sigma2P )
@@ -915,7 +956,7 @@ class ate():
         print(s)
         print(peps)
         print("===================================================================")
-        print("Bootstrap: {boot}")
+        print(f"Bootstrap: {boot}")
         return ''
 
 

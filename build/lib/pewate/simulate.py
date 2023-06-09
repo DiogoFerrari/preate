@@ -317,24 +317,22 @@ class data():
         #     .query(f"parameter=='tau_aie'")
         #     .replace({"tau_aie":estimates.exposure})
         # )
+        res = estimates.tidy().drop(['alpha0', 'alpha1'], axis=1)
+
+        # merge true
         true = self.tidy().replace({'aie'  :"AIE",
                                     'aipe' :"AIPE",
                                     'aire' :"AIRE",
                                     'gamma':"gamma"})
-        res = (
-            estimates
-            .tidy()
-            .drop(['alpha0', 'alpha1'], axis=1)
-            .merge(true, how='left', on=['parameter'] )
-            .assign(error = lambda col:  col['estimate'] - col['true'])
-        )
+        res = res.merge(true, how='left', on=['parameter'] )
+
+        # merge external estimate if provided
         if isinstance(estimates_external, pd.DataFrame):
-            estimates_external = (
-                estimates_external
-                .merge(true, how='left', on=['parameter'] )
-            )
-            res = pd.concat([res, estimates_external])
-        # 
+            ext = estimates_external.merge(true, how='left', on=['parameter'])
+            res = pd.concat([res, ext])
+
+        # compute error
+        res = res.assign(error = lambda col:  col['estimate'] - col['true'])
 
         # alpha 
         # -----
