@@ -319,6 +319,7 @@ class data():
         # )
         res = estimates.tidy().drop(['alpha0', 'alpha1'], axis=1)
 
+
         # merge true
         true = self.tidy().replace({'aie'  :"AIE",
                                     'aipe' :"AIPE",
@@ -381,6 +382,7 @@ class data():
             n = res.shape[0] 
             true_wide = self.tidy(False)
             true_wide  = true_wide.iloc[[0]*n].reset_index(drop=True)
+            res = res.reset_index(drop=True)
             res = pd.concat([res, true_wide], axis=1)
 
         return res
