@@ -294,7 +294,6 @@ class ate():
         W     = self.__W__()
 
         eta   = self.__eta__(pi1m=pi1m, alpha0=alpha0, alpha1=alpha1)
-        eta   = self.__eta__(alpha0=alpha0, alpha1=alpha1, pi1m=pi1m)
         nu    = self.__nu__(pi1m=pi1m, alpha0=alpha0, alpha1=alpha1)
         rhoPX = self.__rhoPX__()
         Phi   = self.__Phi__(alpha0=alpha0, alpha1=alpha1)
@@ -303,7 +302,8 @@ class ate():
         rhoP  = self.__rhoP__(pi2=pi2, sigma2P=sigma2P, eta=eta, nu=nu,
                               Phi=Phi, rhoPX=rhoPX)
         rhoR  = self.__rhoR__(pi2=pi2, sigma2P=sigma2P, sigma2E=sigma2E,
-                              eta=eta, nu=nu, Phi=Phi, rhoPX=rhoPX, phi=phi, Psi=Psi)
+                              eta=eta, nu=nu, Phi=Phi, rhoPX=rhoPX,
+                              phi=phi, Psi=Psi)
 
         a = float(np.dot(W[0], rhoP))
         b = float(np.dot(W[0], rhoR))
@@ -316,12 +316,9 @@ class ate():
 
         # bias corrected estimates
         # ------------------------
-        tauEc = self.__tauEc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
-        tauRc = self.__tauRc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
-        tauPc = self.__tauPc__(a, b, c, d, e, f, tauEm, tauPm, tauRm)
-        # tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        # tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
-        # tauEc = tauEm + a*tauPc + b*tauRc
+        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
+        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
+        tauEc = tauEm + a*tauPc + b*tauRc
 
         tauc = {
             'fit'       : None,
@@ -348,50 +345,12 @@ class ate():
         }
         return tauc
 
-    
-    def __tauEc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
-        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
-        tauEc = tauEm + a*tauPc + b*tauRc
-        return float(tauEc)
 
-        
-    def __tauRc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
-        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        return float(tauRc)
-
-        
-    def __tauPc__(self, a, b, c, d, e, f, tauEm, tauPm, tauRm):
-        # tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        # tauPc = (1/a) * (tauEc - tauEm - b*tauRc)
-        # tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
-        # g = 1/(1-c)
-        # h = d/(1-c)
-        # i = 1/(1-f)
-        # j = e/(1-f)
-
-        # hj = h*j
-        # hi = h*i
-
-        # tauPc = (1/(1 - hj)) * (g*tauPm + hi * tauRm)
-
-        # tauPc = ( (1/(1-c)) * tauPm + (d/((1-c)*(1-f))) * tauRm ) *\
-        #     ( ((1-c)*(1-f))/((1-c)*(1-f) - d*e) )
-            
-        # tauPc = ( ( 1 - (d*e)/((1-c)*(1-f)) )**(-1) ) * ( (1/(1-c))*tauPm + (d/(1-c)*(1-f))*tauRm )
-        # tauPc = ( tauPm + (d/(1-f))*tauRm ) * ( (1-f) /((1-c)*(1-f) - d*e) )
-        # tauPc =  (1/a) * ( tauEc - tauEm - b*tauRc)
-
-        tauRc = ( 1/((1 - f) * (1 - c) - e * d) ) * ((1 - c) * tauRm + e * tauPm )
-        tauPc = (1/(1-c)) * tauPm + (d/(1-c)) * tauRc
-        return float(tauPc)
-
-    
     def __rhoP__(self, pi2, sigma2P, eta, nu, Phi, rhoPX):
         rho1 = 0
         rho2 = float( (eta + nu) * sigma2P )
         rho3 = float( pi2 * (eta + nu) * sigma2P )
-        rho4 = Phi * rhoPX
+        rho4 = float(Phi) * rhoPX
 
         rho4 = rho4.tolist()
         
@@ -404,7 +363,7 @@ class ate():
         rho1 = float( Psi * sigma2E )
         rho2 = float( pi2 * (eta + nu) * sigma2P )
         rho3 = float( phi )
-        rho4 = pi2 * Phi * rhoPX
+        rho4 = float(pi2 * Phi) * rhoPX
 
         rho4 = rho4.tolist()
         
@@ -428,16 +387,16 @@ class ate():
         return W
 
 
-    def __nu__(self, alpha0, alpha1, pi1m):
-        nu = (alpha0 * (1 - alpha1 - pi1m)) / \
-            (pi1m * (1 - alpha0 - alpha1))
-        return nu
-
-
     def __eta__(self, alpha0, alpha1, pi1m):
         eta = (alpha1 * (pi1m - alpha0)) / \
             ((1 - pi1m) * (1 - alpha0 - alpha1))
         return eta
+
+
+    def __nu__(self, alpha0, alpha1, pi1m):
+        nu = (alpha0 * (1 - alpha1 - pi1m)) / \
+            (pi1m * (1 - alpha0 - alpha1))
+        return nu
 
 
     def __rhoPX__(self):
