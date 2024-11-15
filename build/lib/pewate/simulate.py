@@ -10,7 +10,7 @@ import statsmodels.api as sm
 
 
 class data():
-
+    
     def __init__(self, *args, **kws):
         '''
         Simulate pre-exposure data with misclassified pre-exposure
@@ -66,8 +66,9 @@ class data():
 
         '''
         n = kws.get("n", 1500) # sample size
+        npeps = kws.get("npeps", None)
         k = kws.get("k", 3)    # adjustment variables
-
+        sd = kws.get("sd", 1)
 
         tau = kws.get("tau", False) 
         if not tau:
@@ -94,16 +95,18 @@ class data():
             zeta =  {f"{k}":v for k, v in enumerate(zeta)}
 
         return {"tau":tau, 'alpha':alpha, 'beta': beta, 'zeta':zeta,
-                "n":n, "k":k}
+                "n":n, "k":k, 'sd':sd, 'npeps':npeps}
 
             
     def __generate_data__(self, *args, **kws):
         # parameters
         n = self.parameters['n']
+        npeps = self.parameters['npeps']
         k = self.parameters['k']
         beta = np.array([*self.parameters['beta'].values()]).reshape(k+1, 1)
         zeta = np.array([*self.parameters['zeta'].values()]).reshape(k+1, 1)
         tau = self.parameters['tau']
+        sd = self.parameters['sd']
         
         x0 = np.ones(n)
         mu = [0]*k
@@ -122,7 +125,7 @@ class data():
         d1  = np.array(d1).reshape(n, 1)
 
         # outcome
-        e = rnorm(size=n, loc=0, scale=1).reshape(n, 1)
+        e = rnorm(size=n, loc=0, scale=sd).reshape(n, 1)
         y = d2*tau['aie'] + d1*tau['aipe'] + d1*d2*tau['gamma'] +\
             np.dot(X, beta) + e
 
@@ -134,7 +137,11 @@ class data():
         dfexp = pd.concat([X, D], axis=1)
 
         # PEW data
-        idx = X.sample(frac=.8, replace=False).index
+        if npeps is not None:
+            replace = True if n<npeps else False
+            idx = X.sample(npeps, replace=replace).index
+        else:
+            idx = X.sample(frac=.8, replace=False).index
         dfpew = X.iloc[idx]
         dfpew = dfpew.assign(d1 = d1.flatten()[idx])
 

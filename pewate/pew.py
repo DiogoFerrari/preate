@@ -8,83 +8,234 @@ import re
 # 
 from multiprocessing import Pool
 from multiprocessing import cpu_count
+import concurrent.futures
 import itertools as it
 
-class ate():
+def itt(outcome, exposure, preexposure, covars,
+        estimator = 'two-step',
+        out_model = 'gaussian',
+        pew_model = 'logit', 
+        # 
+        data = None,
+        data_pew = None,
+        ## 
+        peps_model = 'logit',
+        peps_status_cutoff = [.5, .5],
+        ## 
+        alpha = None,
+        alpha_model = 'CV',
+        alpha_rep = 100, alpha_kfold = 3,
+        alpha_seed = 1,
+        ## 
+        boot = 600,
+        # boot_ci = 'Percentile',
+        boot_ci_level = .95,
+        # 
+        ncores=None, NAs='omit', *args, **kws
+        ):
+    '''
+    Input
+    -----
+    outcome : str
+    Name of the outcome variable
+
+    exposure : str
+        Name of the variable capturing exposure. 
+
+    preexposure : str
+        Name of the variable capturing pre0exposure. 
+
+    covars : list of str
+        List with the names of the covariates
+
+    estimator : str. Default "two-step".
+        This indicates the estimator to use. Available options:
+        "two-step" or "four-step". 
+
+    out_model : str
+        Name of the family of the distribution to model for the
+        outcome variable. Options:
+        - gaussian: continuous outcome
+        - logit: binary outcome
+        Note: For the FS estimator, only the gaussian model is
+        available as outcome model
+
+    pew_model : str
+        Name of the family of the distribution to estimate the
+        pre-exposure probabilities (or pre-exposure "weights")
+        using data_pew
+        Options:
+        - gaussian: continuous outcome
+        - logit: binary outcome
+        This is used only when estimator is 'two-step'
+
+    data : data frame
+        Data with the outcome and exposure infromation. It must
+        contains all variables used in 'covars'
+
+    data_pew : data frame
+        Data with the pre-exposure information. It must contains
+        all variables used in 'covars'. If 'None', the
+        function uses 'data' and the variables 'preexposure'
+        should be in the data.
+
+    ncores : int
+        Number of cores to use
+
+    NAs : str
+        How to handle NA values. Currently, only 'omit' is
+        available
+
+
+    Parameters used only for the four-step estimator:
+    --------------------------------------------------------
+    peps_model : str
+        Name of the family of the distribution to estimate the
+        pre-exposure probabilities (or pre-exposure "weights")
+        using data_pew
+        This is used only when estimator is 'four-step'
+        Options:
+        - logit: binary outcome
+
+    peps_status_cutoff : list
+        The list should have two numbers from 0 to 1 each. They
+        represent the cutoffs to classify people as pre-exposure
+        or not. The first number is the upper bound cutoff to
+        classify subjects as not pre-exposed. The second number
+        is the lower bound cutoff to classify subjects as
+        pre-exposed. For instance, if
+           peps_status_cutoff = [.3, .6]
+        All subjects with pre-exposure predicted probability
+        less or equal to 0.3 will be classified as not
+        pre-exposed, and all subjects with pre-exposure predicted
+        probability higher than .7 will be classified as
+        pre-exposed.
+
+
+    alpha : dict. Default None
+        This is the parameter capturing the misclassification
+        probabilities:
+        - alpha0: False positive probability
+        - alpha1: False negative probability
+        If none, these probabilities are estimated based on
+        alpha_model.
+        If a dictionary is provided, it must be:
+        {"alpha0": <float>, 'alpha1': <float>}
+        The values must be between 0 (inclusive) and 1 (exclusive).
+
+    alphs_model: str
+        Model to estimate misclassification rates.
+        Currently, only cross-validation ('CV') is available.
+
+    alpha_rep : int
+        Number of replications for the cross-validation
+        estimation of alpha0 and alpha1
+
+    self.alpha_kfold: int
+        Size of the k-fold selection for the training and
+        testing set for the cross-validation to estimate
+        alpha0 and alpha1. It is equivalent to the parameter 
+        n_splits of the KFold method of the module
+        sklearn.model_selection  
+
+    alpha_seed : int or None
+        Set the seed for the cross-validation estimation of
+        alpha0 and alpha1. If None, uses a random seed.
+
+    boot : int
+        number of iteractions for bootstrap to compute the
+        confidence intervals for the PEPS parameters.
+        See details.
+
+    boot_ci_level : float
+        A number between 0 and 1 to use for the CI bootstrap
+        confidence interval
+
+    Output
+    ------
+    A pewate object.
+
+
+    Details 
+    -------
+    The "two-step" estimator uses the pre-exposure predicted 
+    probability (PP) directly into the second stage estimation,
+    which is the outcome variable model.
+    For ITT, standard errors are adjusted for the prediction step.
+    For CATE (ITT among compliers), standard errors are further
+    adjusted to account for compliance estimation. See Ferrari (2024)
+    and Murphy and Topel (1985) for details
+
+    The "four-step" estimator uses the pre-exposure predicted
+    status (PEPS). PEPS uses pre-exposure predicted 
+    probability (stage one) to first classify (stage two) subjects
+    into pre-exposed or not pre-exposed (pre-exposed=1;
+    not pre-exposed=0) based on their predicted probability of
+    pre-exposure. The cutoff for classification uses the parameter
+    peps_status_cutoff.
+    The PEPS is used in the outcome variable model (stage-three). 
+    Then, the estimators are corrected for misclassification bias.
+    See Ferrair (2024) for details.
+    Standard erros are obtained using Bootstrap methods. It uses
+    percentile or Bias-corrected and accelarated
+    (BCa) confidence intervals (Davison, 1997; Efron, 1987).
+    Bootstrap p-values are based on the methods proposed in
+    Efron and Tibshirani (1993).
+
+    References
+
+    - Davison, A. C.; Hinkley, D. V. (1997). Bootstrap methods and
+         their application. Cambridge Series in Statistical and
+         Probabilistic Mathematics. Cambridge University Press.
+         ISBN 0-521-57391-2. software.
+    - Efron, B. (1987). Better Bootstrap Confidence Intervals.
+         Journal of the American Statistical Association, 82(397),
+         171–185.
+    - Efron, B.; Tibshirani, R. (1993). An Introduction to the
+          Bootstrap. Boca Raton, FL: Chapman & Hall/CRC.
+          ISBN 0-412-04231-2. software Archived 2012-07-12
+    - Ferrari, D. (2024) Estimating Causal Effects Under
+          Uncontrolled Treatment Pre-exposure.
+    - Murphy, K. M., & Topel, R. H. (2002). Estimation and Inference
+          in Two-Step Econometric Models. Journal of Business &
+          Economic Statistics, 20(1), 88–97. Http://Dx.Doi.Org/10.119
+
+    '''
+    parameters = locals().copy()
+    if estimator=='two-step':
+        res = ts(**parameters)
+    if estimator=='four-step':
+        res = fs(**parameters)
+    return res
+        
+class fs():
     
     def __init__(self,
                  outcome, exposure, preexposure, covars,
-                 data, data_pew=None, family='gaussian', 
-                 estimator='PEPS',
+                 estimator = 'two-step',
+                 out_model = 'gaussian',
+                 pew_model = 'logit', 
+                 # 
+                 data = None,
+                 data_pew = None,
                  ## 
-                 peps_model='logit', peps_status_rule=[.5, .5],
-                 pew_model='logit', 
+                 peps_model = 'logit',
+                 peps_status_cutoff = [.5, .5],
                  ## 
-                 alpha=None, alpha_model='CV',
-                 alpha_rep=100, alpha_kfold=3,
-                 alpha_seed=1,
+                 alpha = None,
+                 alpha_model = 'CV',
+                 alpha_rep = 100, alpha_kfold = 3,
+                 alpha_seed = 1,
                  ## 
-                 boot=600, boot_ci='Percentile', boot_ci_level=.95,
+                 boot = 600,
+                 # boot_ci = 'Percentile',
+                 boot_ci_level = .95,
                  # 
                  ncores=None, NAs='omit', *args, **kws):
         '''
-
-
-        Input
-	-----
-        alpha : dict. Default None
-            This is the parameter capturing the misclassification
-            probabilities:
-            - alpha0: False positive probability
-            - alpha1: False negative probability
-            If none, these probabilities are estimated based on
-            alpha_model.
-            If a dictionary is provided, it must be:
-            {"alpha0": <float>, 'alpha1': <float>}
-            The values must be between 0 (inclusive) and 1 (exclusive).
-            
-        alpha_rep : int
-            Number of replications for the cross-validation
-            estimation of alpha0 and alpha1
-
-        self.alpha_kfold: int
-            Size of the k-fold selection for the training and
-            testing set for the cross-validation to estimate
-            alpha0 and alpha1. It is equivalent to the parameter 
-            n_splits of the KFold method of the module
-            sklearn.model_selection  
-
-        alpha_seed : int or None
-            Set the seed for the cross-validation estimation of
-            alpha0 and alpha1. If None, uses a random seed.
-
-        Output
-	------
-        A pewate object.
-
-
-        Details 
-        -------
-
-        Bootstrap uses percentile or Bias- corrected and accelarated
-        (BCa) confidence intervals (Davison, 1997; Efron, 1987).
-        Bootstrap p-values are based on the methods proposed in
-        Efron and Tibshirani (1993).
-
-        References
-
-        - Davison, A. C.; Hinkley, D. V. (1997). Bootstrap methods and
-             their application. Cambridge Series in Statistical and
-             Probabilistic Mathematics. Cambridge University Press.
-             ISBN 0-521-57391-2. software.
-        - Efron, B. (1987). Better Bootstrap Confidence Intervals.
-             Journal of the American Statistical Association, 82(397),
-             171–185.
-        - Efron, B.; Tibshirani, R. (1993). An Introduction to the
-              Bootstrap. Boca Raton, FL: Chapman & Hall/CRC.
-              ISBN 0-412-04231-2. software Archived 2012-07-12
-
+        See documentation for itt().
         '''
+        family=out_model 
         # objects
         self.outcome = outcome
         self.exposure = exposure
@@ -105,14 +256,14 @@ class ate():
         self.family = family
         # 
         self.boot = boot
-        self.boot_ci = boot_ci
+        # self.boot_ci = boot_ci
         self.boot_ci_level = boot_ci_level
         # 
         self.peps_model = peps_model
         self.pew_model = pew_model
-        self.peps_status_rule = peps_status_rule
+        self.peps_status_cutoff = peps_status_cutoff
         # 
-        self.ncores = ncores
+        self.ncores = self.__get_cores__(ncores)
         self.boot_ci_level=boot_ci_level
         self.estimator = estimator
         # 
@@ -161,7 +312,6 @@ class ate():
         # collect
         # -------
         self.__tidy__()
-        
 
     # ATE
     # ---
@@ -183,7 +333,6 @@ class ate():
         }
             
         return res
-
 
     # PEPS 
     # ----
@@ -207,8 +356,8 @@ class ate():
             'pDX'       : np.array(pDX),
             'pe_status' : np.array(pe_status),
         }
-        return res
 
+        return res
 
     def __peps__(self, data):
         if self.__preexposure_provided__:
@@ -227,12 +376,10 @@ class ate():
 
         return pDX
 
-
     def __peps_user__(self, data):
         return self.peps_model(self.preexposure, self.covars,
                                data, self.data_pew)
 
-    
     def __peps_logit__(self, data):
         glm = sm.Logit.from_formula
         self.peps_model_fit = glm(self.formula_peps,
@@ -241,16 +388,14 @@ class ate():
         pDX = self.peps_model_fit.predict(data)
         return pDX
 
-
     def __peps_status__(self, pDX):
         # pre-exposure status indicator (1=pre-treated, 0=not)
-        low  = self.peps_status_rule[0] 
-        high = self.peps_status_rule[1] 
+        low  = self.peps_status_cutoff[0] 
+        high = self.peps_status_cutoff[1] 
         pe_status = np.array([np.nan]*len(pDX))
         pe_status[pDX <= low] = 0
         pe_status[pDX > high] = 1
         return pe_status
-
 
     def __peps_output__(self, data, pe_status):
         data[self.preexposure] = pe_status
@@ -261,7 +406,6 @@ class ate():
 
         return fit
         
-
     # PEPS bias corrected 
     # -------------------
     def __peps_ate_bc__(self, data, peps, alpha):
@@ -287,7 +431,6 @@ class ate():
             alpha1 = alpha1)
         return res
 
-            
     def __peps_ate_bc_compute__(self, tauEm, tauPm, tauRm, pi2, pi1m, alpha0, alpha1):
         sigma2P = self.data[self.preexposure].values.var()
         sigma2E = self.data[self.exposure].values.var()
@@ -346,7 +489,6 @@ class ate():
         }
         return tauc
 
-
     def __rhoP__(self, pi2, sigma2P, eta, nu, Phi, rhoPX):
         rho1 = 0
         rho2 = float( (eta + nu) * sigma2P )
@@ -358,7 +500,6 @@ class ate():
         rhoP = np.array([rho1, rho2, rho3] + rho4)
 
         return rhoP
-    
 
     def __rhoR__(self, pi2, sigma2P, sigma2E, eta, nu, Phi, rhoPX, phi, Psi):
         rho1 = float( Psi * sigma2E )
@@ -371,7 +512,6 @@ class ate():
         rhoR = np.array([rho1, rho2, rho3] + rho4)
 
         return rhoR
-
 
     def __W__(self):
         Omega = (
@@ -387,18 +527,15 @@ class ate():
         W = np.linalg.inv(Omega)
         return W
 
-
     def __eta__(self, alpha0, alpha1, pi1m):
         eta = (alpha1 * (pi1m - alpha0)) / \
             ((1 - pi1m) * (1 - alpha0 - alpha1))
         return eta
 
-
     def __nu__(self, alpha0, alpha1, pi1m):
         nu = (alpha0 * (1 - alpha1 - pi1m)) / \
             (pi1m * (1 - alpha0 - alpha1))
         return nu
-
 
     def __rhoPX__(self):
         rhoPX = (
@@ -408,22 +545,18 @@ class ate():
             .cov()
         )
         return np.array(rhoPX[self.preexposure])[1:]
-        
 
     def __Phi__(self, alpha0, alpha1):
         Phi = - ((alpha0 + alpha1) / (1 - alpha0 - alpha1))
         return Phi
 
-
     def __Psi__(self, nu, eta, pi1m):
         Psi = nu * pi1m - eta * (1 - pi1m)
         return Psi
 
-
     def __phi__(self, pi2, pi1m, nu, Psi):
         phi = pi2 * pi1m * (nu - pi2 * Psi)
         return phi
-
 
     # PEW 
     # ---
@@ -459,7 +592,6 @@ class ate():
                                        alpha1=np.nan
                                        )
         return res
-
 
     def __pew_ate_bc__(self, data, pDX, pe_status, alpha):
         treated = (data[self.exposure]==1).astype(int)
@@ -502,7 +634,6 @@ class ate():
                                        )
         return res
 
-
     def __pew_pD1yXD2__(self, data, phat, d1, pe_status, alpha0, alpha1):
         pi1m = pe_status.mean()
         
@@ -516,7 +647,6 @@ class ate():
         else:
             p = (1-phat) * a_star + (phat * nu * pi1m)
         return np.array(p)
-        
 
     def __pew_phat_dispatcher__(self, data, treated=None, pe_status=None):
         # user provided predictive model
@@ -534,11 +664,9 @@ class ate():
 
         return np.array(pDXy)
 
-
     def __pew_phat_user__(self, data, treated, pe_status):
         return self.pew_model(self.outcome, self.preexposure, self.covars,
                               data, treated, pe_status)
-        
 
     def __pew_phat_logit__(self, data, treated, pe_status):
         glm = sm.Logit.from_formula
@@ -551,14 +679,12 @@ class ate():
         phat = np.array(fit.predict().tolist())
         return phat
 
-
     def __pew_ate_dispatcher__(self, data, pe_status,
                                wi_aie, wi_aipe, wi_aire):
         if self.family == 'gaussian':
             res = self.__pew_ate_gaussian__(data, pe_status,
                                             wi_aie, wi_aipe, wi_aire)
         return res
-
 
     def __pew_ate_gaussian__(self, data, pe_status,
                              wi_aie, wi_aipe, wi_aire):
@@ -578,7 +704,6 @@ class ate():
         fit_aire = ols(self.formula_pew_aire, data=data).fit()
 
         return {'aie':fit_aie, 'aire':fit_aire, 'aipe':fit_aipe}
-
 
     def __pew_ate_collect__(self, aie, aipe, aire,
                             wi_aie, wi_aipe, wi_aire,
@@ -646,7 +771,6 @@ class ate():
         }
         return res
         
-
     # alpha
     # -----
     def __alpha__(self, alpha=None):
@@ -660,7 +784,6 @@ class ate():
                      'alpha1' : np.array([alpha['alpha1']])}
         return alpha
 
-
     def __alpha_estimate__(self):
         if self.alpha_model=='CV':
             alpha = self.__alpha_cv__()
@@ -672,13 +795,10 @@ class ate():
 
         return alpha
         
-
     def __alpha_cv__(self):
         kf = RepeatedKFold(n_splits=self.alpha_kfold,
                            n_repeats=self.alpha_rep,
                            random_state=self.alpha_seed)
-
-        ncores = int(cpu_count()*(2/3)) if not self.ncores else self.ncores
         with Pool(self.ncores) as pool:
             alpha_est = pool.map(self.__alpha_cv_estimate_wrapper__,
                                  kf.split(self.data_pew))
@@ -688,10 +808,8 @@ class ate():
 
         return alpha
 
-
     def __alpha_cv_estimate_wrapper__(self, data_idx):
         return self.__alpha_cv_estimate__(*data_idx)
-
 
     def __alpha_cv_estimate__(self, train_idx, test_idx):
         glm = sm.Logit.from_formula
@@ -711,20 +829,18 @@ class ate():
 
         return {"alpha0":alpha0, "alpha1":alpha1 }
 
-    
     # bootstrap 
     # ---------
     def __bootstrap__(self):
-        ncores = int(cpu_count()/2) if not self.ncores else self.ncores
         idx = self.data.index
-        with Pool(ncores) as pool:
-            resamples = [np.random.choice(a=idx, size=len(idx), replace=True)
-                         for i in range(self.boot)]
+        resamples = [np.random.choice(a=idx, size=len(idx), replace=True)
+                     for _ in range(self.boot)]
+        with Pool(self.ncores) as pool:
             stat_boot = pool.map(self.__bootstrap_run__, resamples)
-
+        
+        #
         self.__bootstrap_ci__(stat_boot)
-
-
+    
     def __bootstrap_run__(self, idx):
         df = self.data.iloc[idx].copy()
         alpha = {'alpha0' : self.alpha['alpha0'].mean(),
@@ -736,7 +852,6 @@ class ate():
                'peps_bc': est_peps_bc['estimate']}
 
         return res
- 
 
     def __bootstrap_ci__(self, stat_boot):
         ci = np.percentile
@@ -748,21 +863,31 @@ class ate():
             peps_bc += [est['peps_bc']]
 
         self.__est_peps__['boot'] = peps
-        self.__est_peps__['boot_se'] = (pd.DataFrame(peps).apply(
-            lambda col: col.std(axis=0)))
-        self.__est_peps__['boot_low'] = (pd.DataFrame(peps).apply(
-            lambda col: ci(col, q=100*(alpha/2), axis=0)))
-        self.__est_peps__['boot_high'] = (pd.DataFrame(peps).apply(
-            lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
+        self.__est_peps__['boot_se'] = (pd.DataFrame(peps).apply(lambda col: col.std(axis=0)))
+        mu = self.__est_peps__['estimate']
+        se = self.__est_peps__['boot_se']
+        self.__est_peps__['boot_low']  = mu - 1.96*se
+        self.__est_peps__['boot_high'] = mu + 1.96*se
+        # first version
+        # -------------
+        # self.__est_peps__['boot_low'] = (pd.DataFrame(peps).apply(
+        #     lambda col: ci(col, q=100*(alpha/2), axis=0)))
+        # self.__est_peps__['boot_high'] = (pd.DataFrame(peps).apply(
+        #     lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
 
         self.__est_peps_bc__['boot'] = peps_bc
-        self.__est_peps_bc__['boot_se'] = (pd.DataFrame(peps_bc).apply(
-            lambda col: col.std(axis=0)))
-        self.__est_peps_bc__['boot_low'] = (pd.DataFrame(peps_bc).apply(
-            lambda col: ci(col, q=100*(alpha/2), axis=0)))
-        self.__est_peps_bc__['boot_high'] = (pd.DataFrame(peps_bc).apply(
-            lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
-
+        self.__est_peps_bc__['boot_se'] = (pd.DataFrame(peps_bc).apply(lambda col: col.std(axis=0)))
+        # ci
+        mu = pd.Series(self.__est_peps_bc__['estimate'])
+        se = pd.Series(self.__est_peps_bc__['boot_se'])
+        self.__est_peps_bc__['boot_low']  = mu - 1.96*se
+        self.__est_peps_bc__['boot_high'] = mu + 1.96*se
+        # first version
+        # -------------
+        # self.__est_peps_bc__['boot_low'] = (pd.DataFrame(peps_bc).apply(
+        #     lambda col: ci(col, q=100*(alpha/2), axis=0)))
+        # self.__est_peps_bc__['boot_high'] = (pd.DataFrame(peps_bc).apply(
+        #     lambda col: ci(col, q=100*(1-alpha/2), axis=0)))
 
     # Ancillary functions 
     # -------------------
@@ -791,13 +916,11 @@ class ate():
     
         return None
 
-
     def __preexposure_info__(self):
         if self.preexposure in self.data.columns:
             self.__preexposure_provided__ = True
         else:
             self.__preexposure_provided__ = False
-
 
     def __get_data__(self, bootstrapping):
         if bootstrapping:
@@ -807,7 +930,6 @@ class ate():
         else:
             data = self.data.copy()
         return data
-
 
     # Hidden methods
     # ------------
@@ -835,7 +957,6 @@ class ate():
             but the pre-exposure variable is already in the data
             (argument 'data').'''
 
-
     def __input_check_alpha__(self, alpha, alpha_model, alpha_rep,
                               alpha_kfold, alpha_seed):
         if alpha is not None:
@@ -861,12 +982,10 @@ class ate():
 
         else:
             self.__alpha_provided__ = False
-        
 
     def __repr__(self):
         print(self)
         return ''
-
 
     def __str__(self):
         tab = (
@@ -909,7 +1028,8 @@ class ate():
         False positive (alpha0): {alpha0:.4f}
         False negative (alpha1): {alpha1:.4f}
 
-        Estimated pre-exposure proportion (pi1): {pi1:.2f}
+        Corrected pre-exposure proportion (pi1) : {pi1:.2f}
+        Predicted pre-exposure proportion (pi1m): {pi1m:.2f}
 
         Average Treatment Effect (ATE): {ate}
         ''')
@@ -918,7 +1038,6 @@ class ate():
         print("===================================================================")
         print(f"Bootstrap: {boot}")
         return ''
-
 
     def __str_output_table__(self, estimator):
         na_string='---'
@@ -956,7 +1075,11 @@ class ate():
             s = s.to_string(index=False, col_space=1, na_rep=na_string,
                             formatters=[lambda x: f' {x.strip()}']*s.shape[1])
         return s
-        
+
+    def __get_cores__(self, ncores):
+        if not ncores:
+            ncores = int(cpu_count()/2)
+        return ncores
 
     # tidy 
     # ----
@@ -1019,7 +1142,6 @@ class ate():
         self.__est_tidy__ = res.dropna(subset=['parameter'])
 
         return None
-        
 
     def __tidy_alpha__(self):
         alpha0 = self.alpha_est[:,0].mean()
@@ -1027,7 +1149,6 @@ class ate():
 
         self.__est_tidy__['alpha0']=alpha0
         self.__est_tidy__['alpha1']=alpha1
-
 
     def __tidy_wide__(self):
         theta = self.__est_tidy__.copy()
@@ -1047,27 +1168,23 @@ class ate():
         tab
         return tab
 
-
     # User methods 
     # ------------
-    def prop_preexposed(self):
+    def prop_preexposed(self, corrected=False):
         # Estimated pre-exposure
-        pi1m = peps["pe_status"].mean()
-        alpha0 = self.alpha['alpha0'].mean()
-        alpha1 = self.alpha['alpha1'].mean()
-
-        pi1 = (pi1m - alpha0) / (1 - alpha0 - alpha1)
-        return 
-        
+        pi1m = self.__est_peps__["pe_status"].mean()
+        if corrected:
+            alpha0 = self.alpha['alpha0'].mean()
+            alpha1 = self.alpha['alpha1'].mean()
+            pi1 = (pi1m - alpha0) / (1 - alpha0 - alpha1)
+        return pi1 if corrected else pi1m
 
     def summary(self):
         print(self)
 
-
     def tidy(self, wide=False):
         tab = self.__est_tidy__ if not wide else self.__tidy_wide__()
         return tab
-
     
     def collect_coefficients(self):
         coefs = {}
@@ -1076,6 +1193,11 @@ class ate():
                                 zip(theta['term'].values,
                                     theta['estimate'].values)}
         return coefs
-        
+    
+class ts():
+
+    def __init__(self, *args, **kws):
+        return None
+    
 
 
