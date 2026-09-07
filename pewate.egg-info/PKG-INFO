@@ -1,4 +1,4 @@
-Metadata-Version: 2.1
+Metadata-Version: 2.4
 Name: pewate
 Version: 0.1
 Summary: Pre-exposure Weighted Average Causal Effect
@@ -6,3 +6,8 @@ Home-page: https://github.com/DiogoFerrari/pewate
 Author: Diogo Ferrari
 Author-email: diogoferrari@gmail.com
 License: MIT
+Dynamic: author
+Dynamic: author-email
+Dynamic: home-page
+Dynamic: license
+Dynamic: summary

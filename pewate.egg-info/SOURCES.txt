@@ -1,6 +1,7 @@
 README.org
 setup.py
-pewate/pew.py
+pewate/__init__.py
+pewate/estimate.py
 pewate/simulate.py
 pewate.egg-info/PKG-INFO
 pewate.egg-info/SOURCES.txt

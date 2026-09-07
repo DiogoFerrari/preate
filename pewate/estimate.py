@@ -58,9 +58,10 @@ Example
 -------
 >>> from pewate import simulate, estimate
 >>> sim = simulate.data(n_exp=4000, n_pre=2000, seed=1)
->>> fit = estimate.ate(sim.data, Y='Y', E='E', P='P',
+>>> fit = estimate.ate(sim.data['exp'], sim.data['pre'], Y='Y', E='E', P='P',
 ...                    Z=['interest', 'education'],
 ...                    V=['partisanship', 'ideology'], boot=1000, seed=1)
+>>> # or, equivalently, estimate.ate(sim.data, ...) with the dict
 >>> fit.estimates        # tibble: parameter, estimate, se, low, high
 >>> fit.by_v             # per-V-cell lines, leverage, sensitivity
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
@@ -175,7 +176,7 @@ def _safe_div(a, b):
 # ---------------------------------------------------------------------
 class ate():
 
-    def __init__(self, data, pre=None, *,
+    def __init__(self, data_exp, data_pre=None, *,
                  Y='Y', E='E', P='P', Z=None, V=None, levels=None,
                  method='cells', model_pre='saturated', weights='shares',
                  correct=True, R_floor=.5, min_cell_pre=5, min_cell_exp=2,
@@ -190,11 +191,11 @@ class ate():
 
         Input
         -----
-        data     experimental sample (tibble / polars / pandas) with Y,
-                 E, Z and V; or a dict {'exp': ..., 'pre': ...} such as
-                 simulate.data(...).data, in which case `pre` is taken
-                 from the dict.
-        pre      pre-exposure sample with P, Z and V.
+        data_exp  experimental sample (tibble / polars / pandas) with
+                  Y, E, Z and V; or a dict {'exp': ..., 'pre': ...} such
+                  as simulate.data(...).data, in which case data_pre is
+                  taken from the dict.
+        data_pre  pre-exposure sample with P, Z and V.
 
         Y, E, P  column names of the outcome, the exposure (0/1 or two
                  labels) and the pre-exposure indicator (same).
@@ -274,17 +275,17 @@ class ate():
         if weights not in ('shares', 'blocked', 'ivw'):
             raise ValueError("weights must be shares, blocked or ivw")
 
-        if isinstance(data, dict):
-            pre = data['pre']
-            data = data['exp']
-        if pre is None:
-            raise ValueError("The pre-exposure sample `pre` is required")
+        if isinstance(data_exp, dict):
+            data_pre = data_exp['pre']
+            data_exp = data_exp['exp']
+        if data_pre is None:
+            raise ValueError("The pre-exposure sample `data_pre` is required")
         self.names = dict(Y=Y, E=E, P=P, Z=_as_list(Z), V=_as_list(V))
         if not self.names['Z']:
             raise ValueError("At least one Z variable is required")
         self.levels = dict(levels or {})
 
-        self._prepare(_to_polars(data), _to_polars(pre))
+        self._prepare(_to_polars(data_exp), _to_polars(data_pre))
         self._point = self._fit(self._exp_moments(self._y),
                                 self._pre_moments(self._p), self._y)
         self._bootstrap()
