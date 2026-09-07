@@ -263,6 +263,10 @@ class ate():
                          linearity_boot=boot if linearity_boot is None
                          else linearity_boot, benchmark=benchmark,
                          seed=seed)
+        if boot_pre == 'parametric' and model_pre != 'saturated':
+            warnings.warn("boot_pre='parametric' applies to the saturated "
+                          "pi model; using nonparametric resampling")
+            self.opts['boot_pre'] = 'nonparametric'
         if method not in ('cells', 'regression'):
             raise ValueError("method must be 'cells' or 'regression'")
         if model_pre not in ('saturated', 'lpm', 'logit'):
@@ -395,29 +399,42 @@ class ate():
         if self.opts['model_pre'] == 'saturated':
             pi = _safe_div(np.bincount(self._cell_p, p, minlength=self.C),
                            n_a)
-        else:
-            pi = self._fit_pi_model(p)
-        return {'n_a': n_a, 'pi': pi}
+            return {'n_a': n_a, 'pi': pi}
+        pi, eta = self._fit_pi_model(p)
+        return {'n_a': n_a, 'pi': pi, 'eta': eta}
 
     def _fit_pi_model(self, p):
-        X = self._Xpre
+        '''Additive pre-exposure model. Returns (pi_hat, Var(pi_hat))
+        per cell; the variance is HC0 for the LPM and the inverse
+        Fisher information for the logit (delta method to the
+        probability scale).'''
+        X, Xc = self._Xpre, self._Xcell
         if self.opts['model_pre'] == 'lpm':
             beta = np.linalg.lstsq(X, p, rcond=None)[0]
-            return np.clip(self._Xcell @ beta, 0, 1)
+            r = p - X @ beta
+            XtX_inv = np.linalg.pinv(X.T @ X)
+            V = XtX_inv @ (X.T * r ** 2) @ X @ XtX_inv
+            pi = np.clip(Xc @ beta, 0, 1)
+            eta = np.einsum('ij,jk,ik->i', Xc, V, Xc)
+            return pi, eta
         # logit by IRLS
         beta = np.zeros(X.shape[1])
+        w = None
         for _ in range(50):
-            eta = X @ beta
-            mu = 1 / (1 + np.exp(-eta))
+            lin = X @ beta
+            mu = 1 / (1 + np.exp(-lin))
             w = mu * (1 - mu) + 1e-10
-            z = eta + (p - mu) / w
+            z = lin + (p - mu) / w
             new = np.linalg.lstsq(X * np.sqrt(w)[:, None],
                                   z * np.sqrt(w), rcond=None)[0]
-            if np.max(np.abs(new - beta)) < 1e-8:
-                beta = new
-                break
+            done = np.max(np.abs(new - beta)) < 1e-8
             beta = new
-        return 1 / (1 + np.exp(-(self._Xcell @ beta)))
+            if done:
+                break
+        V = np.linalg.pinv((X * w[:, None]).T @ X)
+        pi = 1 / (1 + np.exp(-(Xc @ beta)))
+        eta = (pi * (1 - pi)) ** 2 * np.einsum('ij,jk,ik->i', Xc, V, Xc)
+        return pi, eta
 
     # =================================================================
     # Estimator (one pass over cell moments)
@@ -430,7 +447,10 @@ class ate():
         n_a, pi = mp['n_a'], mp['pi']
         tau = me['ybar'][:, 1] - me['ybar'][:, 0]
         nu = _safe_div(me['var'][:, 1], n1) + _safe_div(me['var'][:, 0], n0)
-        eta = _safe_div(pi * (1 - pi), np.maximum(n_a, 1))
+        if 'eta' in mp:
+            eta = mp['eta']
+        else:
+            eta = _safe_div(pi * (1 - pi), np.maximum(n_a, 1))
 
         ok = ((n0 >= o['min_cell_exp']) & (n1 >= o['min_cell_exp'])
               & np.isfinite(pi) & np.isfinite(tau) & np.isfinite(nu))
@@ -765,9 +785,15 @@ class ate():
         line = pt['a'][vid] + pt['b'][vid] * pi0
         sd = np.sqrt(np.where(use, pt['nu'], 0.0))
         w = pt['w']
+        saturated = self.opts['model_pre'] == 'saturated'
+        pi_unit = np.nan_to_num(pt['pi'])[self._cell_p]
         Tb = np.empty((R, M))
         for r in range(R):
-            pib = self.rng.binomial(n_a, pi0) / n_a
+            if saturated:
+                pib = self.rng.binomial(n_a, pi0) / n_a
+            else:
+                pb = (self.rng.random(self.n['pre']) < pi_unit).astype(float)
+                pib = self._fit_pi_model(pb)[0]
             taub = line + self.rng.normal(0, 1, self.C) * sd
             pib = np.where(use, pib, 0.0)
             taub = np.where(use, taub, 0.0)
@@ -988,7 +1014,8 @@ class ate():
         if not m.any():
             return np.nan
         mean = np.average(g[m], weights=n_v[m])
-        return float(np.sqrt(np.average((g[m] - mean) ** 2, weights=n_v[m])))
+        sd = float(np.sqrt(np.average((g[m] - mean) ** 2, weights=n_v[m])))
+        return sd if sd > 0 else np.nan
 
     def _sensitivity(self, B_grid):
         pt = self._point
@@ -1136,7 +1163,7 @@ class ate():
         linearity: global p = {d['linearity']['p_global']:.3f} ({d['linearity']['testable_rows']} testable rows); sigma_e pooled {self.info['sigma_e_pool']:.4f} (noise-adjusted {self.info['sigma_e_adj_pool']:.4f}); sigma_pi pooled {self.info['sigma_pi_pool']:.4f}
         bounds: rows with empty I_tau {d['bounds']['rows_I_tau_empty']}, empty I_delta {d['bounds']['rows_I_delta_empty']}; tau_E0(v) outside I_tau {d['bounds']['rows_tau_E0_outside']}, delta_1(v) outside I_delta {d['bounds']['rows_delta_1_outside']}
         anchor cells: {0 if d['anchors'] is None else d['anchors'].nrow}
-        ATE identity gap: {d['ate_identity_gap']:.2e}
+        ATE identity gap: {d['ate_identity_gap']:.2e} (exact for method='cells' with weights='shares')
 
         Sensitivity (pooled line; worst-case rows in .sensitivity)
         --------------------------------------------------------------
