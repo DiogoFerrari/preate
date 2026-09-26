@@ -178,7 +178,7 @@ class ate():
     def __init__(self, data_exp, data_pre=None, *,
                  Y='Y', E='E', P='P', Z=None, V=None, levels=None,
                  method='cells', model_pre='saturated', weights='shares',
-                 correct=True, R_floor=.5, min_cell_pre=5, min_cell_exp=2,
+                 correct=True, R_floor=.3, min_cell_pre=5, min_cell_exp=2,
                  exclude_anchors=False, anchor_z=2.0,
                  boot=2000, boot_pre='nonparametric',
                  ci=.95, ci_method='percentile',
