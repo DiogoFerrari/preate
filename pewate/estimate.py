@@ -70,7 +70,6 @@ Example
 '''
 
 import warnings
-from textwrap import dedent
 
 import numpy as np
 import polars as pl
@@ -451,7 +450,8 @@ class ate():
         if 'eta' in mp:
             eta = mp['eta']
         else:
-            eta = _safe_div(pi * (1 - pi), np.maximum(n_a, 1))
+            # unbiased Var(pi_hat) of a cell mean: pi(1-pi)/(n_a-1)
+            eta = _safe_div(pi * (1 - pi), np.maximum(n_a - 1, 1))
 
         ok = ((n0 >= o['min_cell_exp']) & (n1 >= o['min_cell_exp'])
               & np.isfinite(pi) & np.isfinite(tau) & np.isfinite(nu))
@@ -597,35 +597,78 @@ class ate():
         return a, b
 
     def _add_sensitivity(self, out, use_corrected=True):
+        '''
+        Robustness values RV = sqrt(B^2 sigma_pi^2 + sigma_e^2), with
+        sigma_pi^2 and sigma_e^2 the noise-free dispersions of the cell
+        pi and of the cell tau around the line. Their sample analogues
+        Spp and T carry the sampling noise of pi_hat and tau_hat, so
+        they are corrected by their expected noise:
+            Spp_c = Spp - sum w eta (1 - w)
+            T_c   = T - sum w (nu + b_c^2 R eta) (1 - h)
+        with h = w (1 + dpi^2 / Spp) the leverage of the cell in the
+        line, and errors in pi_hat adding b^2 R eta to its residuals.
+
+        RV_*_sq hold the unclipped squares and RV_*_sq_plug the squares
+        with the uncorrected ingredients (Spp, T and the uncorrected
+        line): the RV^2 of the bootstrap world, the pivot of the RV
+        intervals in _ci.
+        '''
         a = out['ac'] if use_corrected else out['a']
         b = out['bc'] if use_corrected else out['b']
         pibar, Spp, T = out['pibar'], out['Spp'], out['T']
+        use, w, vid, M = out['use'], out['w'], self.cell_v, self.M
+        eta = np.where(use, out['eta'], 0.0)
+        nu = np.where(use, out['nu'], 0.0)
+        dpi = np.where(use, out['pi'] - pibar[vid], 0.0)
+        h = w * (1 + _safe_div(dpi ** 2, Spp[vid]))
+        R = out['R']
+        Spp_c = Spp - np.bincount(vid, w * eta * (1 - w), minlength=M)
+        T_c = T - np.bincount(vid, w * (nu + b[vid] ** 2 * R[vid] * eta)
+                              * (1 - h), minlength=M)
+        out['sigma_pi_c'] = np.sqrt(np.maximum(Spp_c, 0))
+        out['sigma_e_c'] = np.sqrt(np.maximum(T_c, 0))
+
+        def put(name, B, S, T, B0, S0, T0):
+            out[f'{name}_sq'] = B ** 2 * S + T
+            out[f'{name}_sq_plug'] = B0 ** 2 * S0 + T0
+            out[name] = np.sqrt(np.maximum(out[f'{name}_sq'], 0))
+
         B_tau = _safe_div(-a, pibar)
         B_delta = _safe_div(a + b, 1 - pibar)
         out['B_tau_E0'] = B_tau
         out['B_delta_1'] = B_delta
         out['B_Delta_10'] = b
-        out['RV_tau_E0'] = np.sqrt(B_tau ** 2 * Spp + T)
-        out['RV_delta_1'] = np.sqrt(B_delta ** 2 * Spp + T)
-        out['RV_Delta_10'] = np.sqrt(b ** 2 * Spp + T)
+        a0, b0 = out['a'], out['b']
+        put('RV_tau_E0', B_tau, Spp_c, T_c, _safe_div(-a0, pibar), Spp, T)
+        put('RV_delta_1', B_delta, Spp_c, T_c,
+            _safe_div(a0 + b0, 1 - pibar), Spp, T)
+        put('RV_Delta_10', b, Spp_c, T_c, b0, Spp, T)
         ok = out['row_ok']
         p = np.where(ok, out['p_v'], 0.0)
         p = p / p.sum() if p.sum() > 0 else p
-        Spp_pool = np.sum(p * np.where(ok, Spp, 0.0))
-        T_pool = np.sum(p * np.where(ok, T, 0.0))
+
+        def pool(x):
+            return np.sum(p * np.where(ok, x, 0.0))
+        Spp_pool, T_pool = pool(Spp), pool(T)
+        Spp_pool_c, T_pool_c = pool(Spp_c), pool(T_c)
         A, Bs, pib = out['tau_E0'], out['Delta_10'], out['pi_hat']
+        A0, Bs0 = out['tau_E0_unc'], out['Delta_10_unc']
         out['sigma_pi_pool'] = np.sqrt(Spp_pool)
         out['sigma_e_pool'] = np.sqrt(T_pool)
+        out['sigma_pi_pool_c'] = np.sqrt(max(Spp_pool_c, 0))
+        out['sigma_e_pool_c'] = np.sqrt(max(T_pool_c, 0))
         out['B_tau_E0_agg'] = -A / pib
         out['B_delta_1_agg'] = (A + Bs) / (1 - pib)
         out['B_Delta_10_agg'] = Bs
-        out['RV_tau_E0_agg'] = np.sqrt((A / pib) ** 2 * Spp_pool + T_pool)
-        out['RV_delta_1_agg'] = np.sqrt(((A + Bs) / (1 - pib)) ** 2
-                                        * Spp_pool + T_pool)
-        out['RV_Delta_10_agg'] = np.sqrt(Bs ** 2 * Spp_pool + T_pool)
+        pooled = (Spp_pool_c, T_pool_c)
+        put('RV_tau_E0_agg', A / pib, *pooled, A0 / pib, Spp_pool, T_pool)
+        put('RV_delta_1_agg', (A + Bs) / (1 - pib), *pooled,
+            (A0 + Bs0) / (1 - pib), Spp_pool, T_pool)
+        put('RV_Delta_10_agg', Bs, *pooled, Bs0, Spp_pool, T_pool)
         for k in ('tau_E0', 'delta_1', 'Delta_10'):
-            rv = np.where(ok, out[f'RV_{k}'], np.nan)
-            out[f'RV_{k}_worst'] = np.nanmin(rv) if ok.any() else np.nan
+            for sfx in ('', '_sq', '_sq_plug'):
+                x = np.where(ok, out[f'RV_{k}{sfx}'], np.nan)
+                out[f'RV_{k}_worst{sfx}'] = np.nanmin(x) if ok.any() else np.nan
 
     # ---- sharp bounds -----------------------------------------------
     def _trimmed_means(self, ys, cs, f):
@@ -722,7 +765,15 @@ class ate():
         self.boot = {k: np.array(v, dtype=float) for k, v in reps.items()}
 
     def _ci(self, key):
-        '''(se, low, high) for a scalar or per-v quantity.'''
+        '''
+        (se, low, high) for a scalar or per-v quantity.
+
+        The noise-corrected RVs (keys with `<key>_sq_plug`) get, for the
+        'percentile' and 'bc' methods, a basic (pivotal) interval on the
+        squared scale around their value in the bootstrap world,
+        sq - quantiles(rep_sq - sq_plug), mapped back by sqrt(max(., 0)).
+        The squared scale is smooth at RV = 0, where the RV is not.
+        '''
         est = np.atleast_1d(np.asarray(self._point[key], dtype=float))
         if key not in self.boot:
             return _nan(len(est)), _nan(len(est)), _nan(len(est))
@@ -737,6 +788,14 @@ class ate():
             if m == 'normal':
                 z = stats.norm.ppf(1 - alpha / 2)
                 return se, est - z * se, est + z * se
+            if key + '_sq_plug' in self._point:
+                sq = np.atleast_1d(self._point[key + '_sq'])
+                plug = np.atleast_1d(self._point[key + '_sq_plug'])
+                d = np.atleast_2d(self.boot[key + '_sq'].T).T - plug[None, :]
+                lo = sq - np.nanpercentile(d, 100 * (1 - alpha / 2), axis=0)
+                hi = sq - np.nanpercentile(d, 100 * alpha / 2, axis=0)
+                return (se, np.sqrt(np.maximum(lo, 0)),
+                        np.sqrt(np.maximum(hi, 0)))
             if m == 'bc':
                 lo, hi = _nan(arr.shape[1]), _nan(arr.shape[1])
                 for j in range(arr.shape[1]):
@@ -858,6 +917,7 @@ class ate():
                                                pt['var_d_exp'] + pt['var_d_pre']),
             'sigma_e': pt['sigma_e'],
             'sigma_e_adj': self.linearity['sigma_e_adj_v'],
+            'sigma_pi_c': pt['sigma_pi_c'], 'sigma_e_c': pt['sigma_e_c'],
             'p_linearity': self.linearity['p_v'],
             'I_tau_empty': pt.get('I_tau_empty', np.zeros(self.M, bool)),
             'tau_E0_in_I': pt.get('tau_E0_v_in_I', np.zeros(self.M, bool)),
@@ -1051,6 +1111,8 @@ class ate():
         self.info = dict(
             sigma_pi_pool=float(pt['sigma_pi_pool']),
             sigma_e_pool=float(pt['sigma_e_pool']),
+            sigma_pi_pool_c=float(pt['sigma_pi_pool_c']),
+            sigma_e_pool_c=float(pt['sigma_e_pool_c']),
             sigma_e_adj_pool=float(self.linearity.get('sigma_e_adj_pool',
                                                       np.nan)))
         # bias-adjusted curves
@@ -1119,56 +1181,81 @@ class ate():
                              .cast(pl.Int64)))
         return tp.tibble(res)
 
-    def summary(self):
-        print(self.__repr__())
+    def summary(self, diagnostics=False, sensitivity=False):
+        '''
+        Print the estimates.
 
-    def __repr__(self):
-        pt, d = self._point, self.diagnostics
-        est = self.estimates.to_polars()
-        lines = []
-        for r in est.iter_rows(named=True):
-            lines.append(f"        {r['parameter']:12s} {r['estimate']:8.4f}  "
-                         f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
-        est_txt = "\n".join(lines)
-        rv = self.sensitivity.to_polars().filter(pl.col('scope') == 'agg')
-        rv_txt = "\n".join(
-            f"        RV_{r['conclusion']:9s} {r['RV']:8.4f}  "
-            f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]   B* = {r['B_critical']:.4f}"
-            for r in rv.iter_rows(named=True))
-        k = self.benchmark.get('k', {})
-        k_txt = (f"k = RV/sigma_{self.benchmark['variable']}: "
-                 + ", ".join(f"{a}={float(b):.2f}" for a, b in k.items())
-                 if k else "no V benchmark")
+        diagnostics  also print the diagnostics block (balance,
+                     support, leverage, linearity, bounds, anchors).
+        sensitivity  also print the robustness values of the pooled
+                     line and the V benchmark.
+        '''
         o = self.opts
-        s = f'''\
-        ==============================================================
-        Pre-exposure design: (tau_E0, delta_1, pi)
-        --------------------------------------------------------------
-        Experimental n = {self.n['exp']}; pre-exposure n_a = {self.n['pre']}
-        Z = {self.names['Z']}  ({self.K} levels)
-        V = {self.names['V'] or 'none'}  ({self.M} cells)
-        Coding: Y {self.coding['Y']}; E {self.coding['E']}; P {self.coding['P']}
-        Method: {o['method']}; pi model: {o['model_pre']}; weights: {o['weights']};
-        attenuation correction: {o['correct']}; bootstrap: {o['boot']} ({o['boot_pre']}, {o['ci_method']} {int(o['ci']*100)}% CI)
+        rule = '-' * 62
+        s = [
+            '=' * 62,
+            'Pre-exposure design: (tau_E0, delta_1, pi)',
+            rule,
+            f"Experimental n = {self.n['exp']}; pre-exposure n_a = {self.n['pre']}",
+            f"Z = {self.names['Z']}  ({self.K} levels)",
+            f"V = {self.names['V'] or 'none'}  ({self.M} cells)",
+            f"Coding: Y {self.coding['Y']}; E {self.coding['E']}; P {self.coding['P']}",
+            f"Method: {o['method']}; pi model: {o['model_pre']}; weights: {o['weights']};",
+            f"attenuation correction: {o['correct']}; bootstrap: {o['boot']} "
+            f"({o['boot_pre']}, {o['ci_method']} {int(o['ci']*100)}% CI)",
+            '',
+            'Estimates                    est.      (se)      CI',
+            rule,
+        ]
+        for r in self.estimates.to_polars().iter_rows(named=True):
+            s.append(f"{r['parameter']:12s} {r['estimate']:8.4f}  "
+                     f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
+        s.append('(_unc = without the attenuation correction)')
 
-        Estimates                    est.      (se)      CI
-        --------------------------------------------------------------
-{est_txt}
-        (_unc = without the attenuation correction)
+        if diagnostics:
+            d = self.diagnostics
+            ar, su, lv = d['assignment_rate'], d['support'], d['leverage']
+            li, bd = d['linearity'], d['bounds']
+            s += [
+                '',
+                'Diagnostics',
+                rule,
+                f"assignment rate: mean {ar['mean']:.3f} (min {ar['min']:.3f}, "
+                f"max {ar['max']:.3f})",
+                f"support: {su['exp_cells']} experimental cells; "
+                f"{su['unsupported_cells']} below the pre-exposure floor "
+                f"({su['unsupported_share']:.1%} of units); "
+                f"{su['dropped_cells']} dropped ({su['dropped_share']:.1%})",
+                f"leverage: {lv['rows_retained']}/{lv['rows']} V rows retained; "
+                f"trimmed weight share tau_E0 {lv['trimmed_share_tau_E0']:.1%}, "
+                f"delta_1 {lv['trimmed_share_delta_1']:.1%}; min R {lv['R_min']:.3f}",
+                f"linearity: global p = {li['p_global']:.3f} "
+                f"({li['testable_rows']} testable rows); "
+                f"sigma_e pooled {self.info['sigma_e_pool']:.4f} "
+                f"(noise-corrected {self.info['sigma_e_pool_c']:.4f}); "
+                f"sigma_pi pooled {self.info['sigma_pi_pool']:.4f} "
+                f"(noise-corrected {self.info['sigma_pi_pool_c']:.4f})",
+                f"bounds: rows with empty I_tau {bd['rows_I_tau_empty']}, "
+                f"empty I_delta {bd['rows_I_delta_empty']}; "
+                f"tau_E0(v) outside I_tau {bd['rows_tau_E0_outside']}, "
+                f"delta_1(v) outside I_delta {bd['rows_delta_1_outside']}",
+                f"anchor cells: {0 if d['anchors'] is None else d['anchors'].nrow}",
+                f"ATE identity gap: {d['ate_identity_gap']:.2e} "
+                "(exact for method='cells' with weights='shares')",
+            ]
 
-        Diagnostics
-        --------------------------------------------------------------
-        assignment rate: mean {d['assignment_rate']['mean']:.3f} (min {d['assignment_rate']['min']:.3f}, max {d['assignment_rate']['max']:.3f})
-        support: {d['support']['exp_cells']} experimental cells; {d['support']['unsupported_cells']} below the pre-exposure floor ({d['support']['unsupported_share']:.1%} of units); {d['support']['dropped_cells']} dropped ({d['support']['dropped_share']:.1%})
-        leverage: {d['leverage']['rows_retained']}/{d['leverage']['rows']} V rows retained; trimmed weight share tau_E0 {d['leverage']['trimmed_share_tau_E0']:.1%}, delta_1 {d['leverage']['trimmed_share_delta_1']:.1%}; min R {d['leverage']['R_min']:.3f}
-        linearity: global p = {d['linearity']['p_global']:.3f} ({d['linearity']['testable_rows']} testable rows); sigma_e pooled {self.info['sigma_e_pool']:.4f} (noise-adjusted {self.info['sigma_e_adj_pool']:.4f}); sigma_pi pooled {self.info['sigma_pi_pool']:.4f}
-        bounds: rows with empty I_tau {d['bounds']['rows_I_tau_empty']}, empty I_delta {d['bounds']['rows_I_delta_empty']}; tau_E0(v) outside I_tau {d['bounds']['rows_tau_E0_outside']}, delta_1(v) outside I_delta {d['bounds']['rows_delta_1_outside']}
-        anchor cells: {0 if d['anchors'] is None else d['anchors'].nrow}
-        ATE identity gap: {d['ate_identity_gap']:.2e} (exact for method='cells' with weights='shares')
+        if sensitivity:
+            rv = self.sensitivity.to_polars().filter(pl.col('scope') == 'agg')
+            s += ['', 'Sensitivity (pooled line; worst-case rows in .sensitivity)',
+                  rule]
+            for r in rv.iter_rows(named=True):
+                s.append(f"RV_{r['conclusion']:9s} {r['RV']:8.4f}  "
+                         f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]   "
+                         f"B* = {r['B_critical']:.4f}")
+            k = self.benchmark.get('k', {})
+            s.append(f"k = RV/sigma_{self.benchmark['variable']}: "
+                     + ", ".join(f"{a}={float(b):.2f}" for a, b in k.items())
+                     if k else "no V benchmark")
 
-        Sensitivity (pooled line; worst-case rows in .sensitivity)
-        --------------------------------------------------------------
-{rv_txt}
-        {k_txt}
-        =============================================================='''
-        return dedent(s)
+        s.append('=' * 62)
+        print('\n'.join(s))
