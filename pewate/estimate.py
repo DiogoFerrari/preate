@@ -480,7 +480,9 @@ class ate():
             XtX_inv = np.linalg.pinv(X.T @ X)
             V = XtX_inv @ (X.T * r ** 2) @ X @ XtX_inv
             pi = np.clip(Xc @ beta, 0, 1)
-            eta = np.einsum('ij,jk,ik->i', Xc, V, Xc)
+            # x'Vx >= 0 in exact arithmetic; rounding can leave -1e-19
+            # when the design is rank deficient and residuals are ~0
+            eta = np.maximum(np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
             return pi, eta
         # logit by IRLS
         beta = np.zeros(X.shape[1])
@@ -498,7 +500,8 @@ class ate():
                 break
         V = np.linalg.pinv((X * w[:, None]).T @ X)
         pi = 1 / (1 + np.exp(-(Xc @ beta)))
-        eta = (pi * (1 - pi)) ** 2 * np.einsum('ij,jk,ik->i', Xc, V, Xc)
+        eta = (pi * (1 - pi)) ** 2 * np.maximum(
+            np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
         return pi, eta
 
     # =================================================================
