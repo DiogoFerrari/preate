@@ -40,11 +40,11 @@ measured modifier in V, and bias-adjusted estimates over a grid of B.
 
 Caveats
 -------
-- sigma_e (and hence the RVs) contain the sampling scatter of the cell
-  ATEs around the line; the bootstrap replicates add a second layer of
-  scatter, so their percentile intervals sit above the point value.
-  `sigma_e_adj` (T minus its mean under the linearity null) is the
-  noise-adjusted version; a value of 0 means no visible violation.
+- The RVs use sigma_pi and sigma_e net of the sampling noise of
+  pi_hat and tau_hat (by_v: sigma_pi_c, sigma_e_c; the raw sigma_pi,
+  sigma_e are shown alongside). Their intervals are basic-bootstrap on
+  the squared scale, so a lower endpoint of 0 means the RV is not
+  distinguishable from 0 at this sample size.
 - The bounds intersection I(v) is the intersection of one interval per
   used cell. With thin cells, cells with pi_hat near 0 or 1 contribute
   near-degenerate intervals and sampling noise alone empties I(v);
@@ -66,7 +66,7 @@ Example
 >>> fit.by_v             # per-V-cell lines, leverage, sensitivity
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
 >>> fit.compare(sim)     # error and coverage against the simulated truth
->>> print(fit)
+>>> fit.summary()          # add diagnostics=True, sensitivity=True
 '''
 
 import warnings

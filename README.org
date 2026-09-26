@@ -1,2 +1,178 @@
+#+TITLE: pewate: Pre-exposure Weighted Average Treatment Effect
 
-* Pre-exposure Weighted Average Treatment Effect
+Estimation, inference, diagnostics and sensitivity analysis for the
+pre-exposure design: an experiment with random exposure =E= and outcome
+=Y=, plus a separate pre-exposure sample measuring whether people had
+already encountered the information (=P=) before the experiment. The
+package estimates the triad
+
+- =tau_E0= :: first-exposure effect among the not pre-exposed
+- =delta_1= :: re-exposure premium among the pre-exposed
+- =pi= :: prevalence of pre-exposure
+
+and their gap =Delta_10 = delta_1 - tau_E0=, per =V= cell and aggregated.
+
+* Installation
+
+#+begin_src bash
+pip install -e .
+#+end_src
+
+Requires =numpy=, =scipy=, =polars= and =tidypolars4sci=.
+
+* Quick start
+
+#+begin_src python
+from pewate import simulate, estimate
+
+sim = simulate.data(n_exp=4000, n_pre=2000, seed=1)
+fit = estimate.ate(sim.data['exp'], sim.data['pre'],
+                   Y='Y', E='E', P='P',
+                   Z=['interest', 'education'],
+                   V=['partisanship', 'ideology'],
+                   boot=1000, seed=1)
+fit.summary()
+#+end_src
+
+=estimate.ate(sim.data, ...)= with the dict returned by =simulate.data=
+is equivalent.
+
+=Z= are the pre-exposure predictors that give the design its leverage
+(=pi= must vary across their levels); =V= are discrete adjustment
+variables within which separability is assumed. Coarsen a continuous
+=V= before calling.
+
+* The fitted object
+
+** =summary(diagnostics=False, sensitivity=False)=
+
+Prints the report. The default shows the header (sample sizes, =Z=/=V=
+structure, coding of =Y=, =E=, =P=, estimation options) and the
+estimates table:
+
+#+begin_example
+==============================================================
+Pre-exposure design: (tau_E0, delta_1, pi)
+--------------------------------------------------------------
+Experimental n = 4000 (3784 in used cells); pre-exposure n_a = 2000 (1956 used)
+Z = ['interest', 'education']  (25 levels)
+V = ['partisanship', 'ideology']  (9 cells)
+Coding: Y 1 = 'favor'; E 1 = 'yes'; P 1 = 'yes'
+Method: cells; pi model: saturated; weights: shares;
+attenuation correction: True; bootstrap: 1000 (nonparametric, percentile 95% CI)
+
+Estimates                    est.      (se)      CI
+--------------------------------------------------------------
+pi             0.5080  (0.0106)  [  0.4868,   0.5277]
+ate            0.1204  (0.0149)  [  0.0922,   0.1485]
+tau_E0         0.1840  (0.0483)  [  0.0494,   0.2382]
+delta_1        0.0588  (0.0466)  [  0.0125,   0.1923]
+Delta_10      -0.1252  (0.0901)  [ -0.2217,   0.1337]
+tau_E0_unc     0.1447  (0.0346)  [  0.0619,   0.1986]
+delta_1_unc    0.0969  (0.0334)  [  0.0462,   0.1753]
+Delta_10_unc  -0.0478  (0.0611)  [ -0.1342,   0.0976]
+(_unc = without the attenuation correction)
+==============================================================
+#+end_example
+
+- =diagnostics=True= :: adds assignment rates, support of the
+  experimental cells in the pre-exposure sample, leverage (retained =V=
+  rows, trimmed weight shares, minimum reliability), the linearity
+  test, the sharp-bounds intersection, anchor cells and the ATE
+  identity check.
+- =sensitivity=True= :: adds the robustness values of the pooled line
+  with their intervals, the critical slopes =B*=, and the benchmark
+  ratio =k= against the strongest measured modifier in =V=.
+
+Printing the object itself (=print(fit)=, or evaluating =fit= in a
+REPL) gives the default Python representation, as in statsmodels; the
+report is only produced by =summary()=.
+
+** Sample sizes
+
+- =fit.n= :: dict with the row counts of the two samples after
+  dropping missing values, ={'exp': ..., 'pre': ...}=.
+- =fit.nobs= :: experimental observations that enter the outcome
+  model: units in both arms of the cells that pass the support, cell
+  size and anchor filters. This is the count that matters for the
+  line fit, in the sense of statsmodels' =nobs=.
+- =fit.nobs_pre= :: pre-exposure observations that enter the =pi=
+  model. For the saturated model (default) these are the units in the
+  used cells; for the additive =lpm= / =logit= models every row informs
+  every fitted cell, so it equals =n['pre']=.
+
+The difference between =n= and =nobs= is the share of the experiment
+that falls in cells without pre-exposure support or with too few
+observations per arm; =diagnostics['support']= gives the breakdown.
+
+** Tables
+
+All tables are =tidypolars4sci= tibbles.
+
+- =fit.estimates= :: one row per aggregate parameter (=pi=, =ate=,
+  =tau_E0=, =delta_1=, =Delta_10= and the =_unc= versions without the
+  attenuation correction) with estimate, bootstrap SE and CI.
+  =fit.tidy()= returns the same table.
+- =fit.by_v= :: one row per =V= cell: sample sizes, the fitted line
+  (=pibar=, =taubar=, =sigma_pi=, =R=), the per-cell targets with
+  intervals, the raw and noise-corrected dispersions (=sigma_pi_c=,
+  =sigma_e_c=), the linearity =p=-value, the bounds intersection and
+  the robustness values.
+- =fit.cells= :: one row per =(z, v)= cell: =pi=, =tau= with their
+  SEs, weights, fitted values and residuals, anchor flags and the
+  sharp bounds.
+- =fit.sensitivity= :: robustness values (aggregate and worst-case
+  over =V= rows) with intervals and the critical slopes.
+- =fit.bias_adjusted= :: the aggregate targets as functions of the
+  violation slope =B= over a grid, with bootstrap bands.
+  =fit.adjust(B)= evaluates the same at arbitrary =B=.
+
+** Other attributes
+
+- =fit.diagnostics= :: dict with the balance table, assignment rates,
+  support, leverage, linearity, bounds and anchor-cell summaries.
+- =fit.benchmark= :: the =V= variable used as external benchmark, the
+  spread of the fitted effect modification for every =V= variable, and
+  the ratios =k = RV / sigma_V=.
+- =fit.info= :: pooled =sigma_pi= and =sigma_e=, raw and
+  noise-corrected.
+- =fit.boot= :: dict of bootstrap replicates for every scalar and
+  per-=V= quantity.
+- =fit.compare(truth)= :: error and coverage against a =simulate.data=
+  object (or a tibble with columns =parameter= and =true=).
+
+* Estimation options
+
+See =help(estimate.ate)= for the full list. The main ones:
+
+- =method= :: ='cells'= (default) fits the line of cell ATEs on cell
+  pre-exposure rates within each =V= cell; ='regression'= fits the
+  equivalent unit-level interaction model by OLS.
+- =model_pre= :: ='saturated'= (cell means of =P=; default), ='lpm'= or
+  ='logit'= (additive in =Z= and =V=, extrapolating to experimental
+  cells missing from the pre-exposure sample).
+- =weights= :: ='shares'= (default), ='blocked'= or ='ivw'=.
+- =correct= :: attenuation correction for the sampling error in
+  =pi_hat= (default =True=; the uncorrected estimates are always kept).
+- =R_floor= :: =V= rows with reliability below this (default =0.3=)
+  are trimmed from the aggregates and their weight share reported.
+- =boot=, =ci=, =ci_method= :: bootstrap replications (default 2000),
+  confidence level and interval type (='percentile'=, ='bc'=,
+  ='normal'=).
+
+* Simulation
+
+=simulate.data= generates the two samples from one population with
+known =pi(z, v)=, =tau_E0(v)=, =delta_1(v)=. =sim.truth()= returns the
+population values, =sim.cells= the cell-level truths and =sim.oracle=
+the experimental sample with the latent =P= and potential outcomes.
+=separability_violation= adds =Z= variables to the effect
+specifications to break the identifying assumption. See
+=help(simulate.data)=.
+
+* Method
+
+The design and its identification, estimation and sensitivity results
+are documented in the project notes
+(=01-notation-id-est-sensitivity.org=); the module docstring of
+=pewate/estimate.py= maps the notes' steps to the code.
