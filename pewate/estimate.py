@@ -1159,6 +1159,25 @@ class ate():
     # =================================================================
     # User methods
     # =================================================================
+    @property
+    def nobs(self):
+        '''Experimental observations in the cells used by the outcome
+        model (both arms, cells passing the support and anchor filters).
+        Rows dropped for missing values or unused cells are excluded;
+        `n['exp']` is the count before the cell filter.'''
+        pt = self._point
+        return int(np.sum((pt['n0'] + pt['n1'])[pt['use']]))
+
+    @property
+    def nobs_pre(self):
+        '''Pre-exposure observations used by the pi model: those in the
+        used cells for the saturated model, all rows for the additive
+        lpm/logit (every row informs every fitted cell).'''
+        if self.opts['model_pre'] != 'saturated':
+            return int(self.n['pre'])
+        pt = self._point
+        return int(np.sum(pt['n_a'][pt['use']]))
+
     def tidy(self):
         return self.estimates
 
@@ -1196,7 +1215,8 @@ class ate():
             '=' * 62,
             'Pre-exposure design: (tau_E0, delta_1, pi)',
             rule,
-            f"Experimental n = {self.n['exp']}; pre-exposure n_a = {self.n['pre']}",
+            f"Experimental n = {self.n['exp']} ({self.nobs} in used cells); "
+            f"pre-exposure n_a = {self.n['pre']} ({self.nobs_pre} used)",
             f"Z = {self.names['Z']}  ({self.K} levels)",
             f"V = {self.names['V'] or 'none'}  ({self.M} cells)",
             f"Coding: Y {self.coding['Y']}; E {self.coding['E']}; P {self.coding['P']}",
