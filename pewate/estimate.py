@@ -23,9 +23,22 @@ E5  stratum averages  tau_E0 = sum_v w0(v) a(v), delta_1 = sum_v w1(v)
 
 Inference: stratified two-sample bootstrap (resample within (z, v, E)
 cells in the experiment and within (z, v) cells in the pre-exposure
-sample, independently), replaying the whole pipeline. Analytical
+sample, independently), replaying the whole pipeline. The intervals of
+the corrected targets are pivoted on the uncorrected estimate, where
+the replicates centre (resampled pi_hat carries a second layer of
+sampling error that the replicate correction removes). Analytical
 delta-method standard errors per v are also reported, split into the
 experimental and pre-exposure-sample contributions.
+
+Precision: tau_E0 and delta_1 extrapolate the within-v line to pi = 0
+and pi = 1, so their standard errors are about pibar / sigma_pi times
+the ATE's (2-3 in typical designs) even with pi known. Noise in pi_hat
+adds to that through the attenuation correction 1/R: with the
+saturated pi model and few pre-exposure observations per (z, v) cell,
+R is itself noisy and the corrected estimates are much more variable
+than the bootstrap reports. A warning is issued when the pooled
+reliability is below R_POOL_WARN; prefer model_pre='logit' (or 'lpm')
+or a larger pre-exposure sample in that case.
 
 Diagnostics: balance and assignment rates; support of the experimental
 cells in the pre-exposure sample; the pi_hat(z, v) table with spread,
@@ -83,6 +96,9 @@ POSITIVE_LABELS = {'1', 'yes', 'y', 'true', 't', 'favor', 'favour',
 
 MAIN_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
                    'tau_E0_unc', 'delta_1_unc', 'Delta_10_unc']
+
+# pooled reliability of pi_hat below which the saturated pi model warns
+R_POOL_WARN = 0.7
 
 
 # ---------------------------------------------------------------------
@@ -216,7 +232,11 @@ class ate():
         model_pre  'saturated' (cell means of P; default), 'lpm' or
                  'logit' (additive in Z and V dummies; extrapolates to
                  experimental cells missing from the pre-exposure
-                 sample, at the cost of the functional form).
+                 sample, at the cost of the functional form). Prefer
+                 'logit' or 'lpm' when the pre-exposure sample is thin
+                 per cell (a warning reports a low pooled reliability):
+                 the saturated pi_hat is then noisy and the attenuation
+                 correction inflates the variance of tau_E0 and delta_1.
         weights  cell weights within v for the line of Step E3:
                  'shares' p_hat(z|v) (default), 'blocked'
                  p_hat(z|v) q(1-q), or 'ivw' 1/nu_hat.
@@ -237,7 +257,11 @@ class ate():
                  'nonparametric' (resample within cells) or 'parametric'
                  (binomial draws of the cell means).
         ci       confidence level. ci_method 'percentile', 'bc'
-                 (bias-corrected percentile) or 'normal'.
+                 (bias-corrected percentile) or 'normal'. With
+                 correct=True the intervals of tau_E0, delta_1 and
+                 Delta_10 (aggregate and per v) under 'percentile' and
+                 'bc' are pivoted on the uncorrected estimate, where
+                 the bootstrap replicates centre.
         linearity_boot  replications for the linearity test null
                  (default: boot).
         benchmark  name of the V variable used as external benchmark
@@ -287,11 +311,38 @@ class ate():
         self._prepare(_to_polars(data_exp), _to_polars(data_pre))
         self._point = self._fit(self._exp_moments(self._y),
                                 self._pre_moments(self._p), self._y)
+        self._check_pre_noise()
         self._bootstrap()
         self._linearity_test()
         self._tables()
         self._diagnostics()
         self._sensitivity(B_grid)
+
+    def _check_pre_noise(self):
+        '''
+        Warn when pi_hat is too noisy for the attenuation correction to
+        be reliable: with the saturated pi model and few pre-exposure
+        observations per cell, the reliability R is itself noisy and
+        dividing by it inflates the variance of tau_E0 and delta_1 well
+        beyond what the bootstrap reports (its replicates centre on the
+        uncorrected line; see `_ci`). Triggered by a pooled reliability
+        below R_POOL_WARN.
+        '''
+        pt = self._point
+        R = float(pt['R_pool'])
+        if self.opts['model_pre'] != 'saturated' or not np.isfinite(R):
+            return
+        if R >= R_POOL_WARN:
+            return
+        n_a = pt['n_a'][pt['use']]
+        mean_na = float(n_a.mean()) if len(n_a) else np.nan
+        warnings.warn(
+            f"Pooled reliability of pi_hat is {R:.2f} (mean {mean_na:.0f} "
+            "pre-exposure observations per used cell): the attenuation "
+            "correction of tau_E0 and delta_1 is noisy and their bootstrap "
+            "intervals may undercover. Use a parametric pi model "
+            "(model_pre='logit' or 'lpm') or a larger pre-exposure sample.",
+            stacklevel=3)
 
     # =================================================================
     # Data preparation
@@ -657,6 +708,9 @@ class ate():
         out['sigma_e_pool'] = np.sqrt(T_pool)
         out['sigma_pi_pool_c'] = np.sqrt(max(Spp_pool_c, 0))
         out['sigma_e_pool_c'] = np.sqrt(max(T_pool_c, 0))
+        # pooled reliability: share of the pooled spread of pi_hat that
+        # is not sampling noise (1 - pooled noise / pooled Spp)
+        out['R_pool'] = _safe_div(max(Spp_pool_c, 0), Spp_pool)
         out['B_tau_E0_agg'] = -A / pib
         out['B_delta_1_agg'] = (A + Bs) / (1 - pib)
         out['B_Delta_10_agg'] = Bs
@@ -768,11 +822,21 @@ class ate():
         '''
         (se, low, high) for a scalar or per-v quantity.
 
-        The noise-corrected RVs (keys with `<key>_sq_plug`) get, for the
-        'percentile' and 'bc' methods, a basic (pivotal) interval on the
-        squared scale around their value in the bootstrap world,
-        sq - quantiles(rep_sq - sq_plug), mapped back by sqrt(max(., 0)).
-        The squared scale is smooth at RV = 0, where the RV is not.
+        Quantities whose bootstrap replicates are not centred on the
+        estimate get, for the 'percentile' and 'bc' methods, a basic
+        (pivotal) interval around their value in the bootstrap world:
+        est - quantiles(rep - plug).
+
+        - The attenuation-corrected targets (tau_E0, delta_1, Delta_10
+          and their per-v versions): resampling pi_hat adds a second
+          layer of sampling error, so the replicate correction undoes
+          only that layer and the replicates centre on the uncorrected
+          estimate, which is therefore the plug. Without the pivot the
+          percentile interval is shifted toward the uncorrected value.
+        - The noise-corrected RVs (keys with `<key>_sq_plug`): the same
+          on the squared scale, sq - quantiles(rep_sq - sq_plug),
+          mapped back by sqrt(max(., 0)); the squared scale is smooth
+          at RV = 0, where the RV is not.
         '''
         est = np.atleast_1d(np.asarray(self._point[key], dtype=float))
         if key not in self.boot:
@@ -788,6 +852,13 @@ class ate():
             if m == 'normal':
                 z = stats.norm.ppf(1 - alpha / 2)
                 return se, est - z * se, est + z * se
+            if self.opts['correct'] and key + '_unc' in self.boot:
+                plug = np.atleast_1d(np.asarray(self._point[key + '_unc'],
+                                                dtype=float))
+                d = arr - plug[None, :]
+                lo = est - np.nanpercentile(d, 100 * (1 - alpha / 2), axis=0)
+                hi = est - np.nanpercentile(d, 100 * alpha / 2, axis=0)
+                return se, lo, hi
             if key + '_sq_plug' in self._point:
                 sq = np.atleast_1d(self._point[key + '_sq'])
                 plug = np.atleast_1d(self._point[key + '_sq_plug'])
@@ -1019,7 +1090,8 @@ class ate():
             trimmed_share_tau_E0=float(pt['trim_tau_E0']),
             trimmed_share_delta_1=float(pt['trim_delta_1']),
             R_min=float(np.nanmin(np.where(pt['row_data'], pt['R'], np.nan)))
-            if pt['row_data'].any() else np.nan)
+            if pt['row_data'].any() else np.nan,
+            R_pool=float(pt['R_pool']))
         # 5. linearity
         d['linearity'] = dict(p_global=self.linearity['p_global'],
                               T_global=self.linearity['T_global'],
@@ -1109,6 +1181,7 @@ class ate():
                 delta_1=_safe_div(pt['RV_delta_1_agg'], s_d),
                 Delta_10=_safe_div(pt['RV_Delta_10_agg'], s_t))
         self.info = dict(
+            R_pool=float(pt['R_pool']),
             sigma_pi_pool=float(pt['sigma_pi_pool']),
             sigma_e_pool=float(pt['sigma_e_pool']),
             sigma_pi_pool_c=float(pt['sigma_pi_pool_c']),
@@ -1128,31 +1201,39 @@ class ate():
             tau_E0(B) = tau_E0 + pibar B
             delta_1(B) = delta_1 - (1 - pibar) B
             Delta_10(B) = Delta_10 - B
-        with bootstrap bands.
+        with bootstrap bands (pivoted on the uncorrected line when the
+        attenuation correction is on, as in `_ci`).
         '''
         B = np.atleast_1d(np.asarray(B, dtype=float))
-        pt = self._point
+        pt, bt, o = self._point, self.boot, self.opts
+        alpha = 1 - o['ci']
+
+        def shift(src, k, Bv, sfx=''):
+            pi = src['pi_hat']
+            return {'tau_E0': src['tau_E0' + sfx] + pi * Bv,
+                    'delta_1': src['delta_1' + sfx] - (1 - pi) * Bv,
+                    'Delta_10': src['Delta_10' + sfx] - Bv}[k]
         rows = []
         for Bv in B:
             row = dict(B=float(Bv))
-            vals = {'tau_E0': pt['tau_E0'] + pt['pi_hat'] * Bv,
-                    'delta_1': pt['delta_1'] - (1 - pt['pi_hat']) * Bv,
-                    'Delta_10': pt['Delta_10'] - Bv}
-            for k, v in vals.items():
-                row[k] = float(v)
-                if self.boot:
-                    bt = {'tau_E0': self.boot['tau_E0'] + self.boot['pi_hat'] * Bv,
-                          'delta_1': self.boot['delta_1']
-                          - (1 - self.boot['pi_hat']) * Bv,
-                          'Delta_10': self.boot['Delta_10'] - Bv}[k]
-                    alpha = 1 - self.opts['ci']
-                    with warnings.catch_warnings():
-                        warnings.simplefilter('ignore')
-                        row[k + '_low'] = float(np.nanpercentile(bt, 100 * alpha / 2))
-                        row[k + '_high'] = float(np.nanpercentile(
-                            bt, 100 * (1 - alpha / 2)))
-                else:
+            for k in ('tau_E0', 'delta_1', 'Delta_10'):
+                est = float(shift(pt, k, Bv))
+                row[k] = est
+                if not bt:
                     row[k + '_low'] = row[k + '_high'] = np.nan
+                    continue
+                rep = shift(bt, k, Bv)
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    if o['correct']:
+                        # replicates centre on the uncorrected line
+                        d = rep - shift(pt, k, Bv, '_unc')
+                        lo = est - np.nanpercentile(d, 100 * (1 - alpha / 2))
+                        hi = est - np.nanpercentile(d, 100 * alpha / 2)
+                    else:
+                        lo = np.nanpercentile(rep, 100 * alpha / 2)
+                        hi = np.nanpercentile(rep, 100 * (1 - alpha / 2))
+                row[k + '_low'], row[k + '_high'] = float(lo), float(hi)
             rows.append(row)
         return tp.tibble(pl.DataFrame(rows))
 
@@ -1248,7 +1329,8 @@ class ate():
                 f"{su['dropped_cells']} dropped ({su['dropped_share']:.1%})",
                 f"leverage: {lv['rows_retained']}/{lv['rows']} V rows retained; "
                 f"trimmed weight share tau_E0 {lv['trimmed_share_tau_E0']:.1%}, "
-                f"delta_1 {lv['trimmed_share_delta_1']:.1%}; min R {lv['R_min']:.3f}",
+                f"delta_1 {lv['trimmed_share_delta_1']:.1%}; min R {lv['R_min']:.3f}, "
+                f"pooled R {lv['R_pool']:.3f}",
                 f"linearity: global p = {li['p_global']:.3f} "
                 f"({li['testable_rows']} testable rows); "
                 f"sigma_e pooled {self.info['sigma_e_pool']:.4f} "
