@@ -23,9 +23,22 @@ E5  stratum averages  tau_E0 = sum_v w0(v) a(v), delta_1 = sum_v w1(v)
 
 Inference: stratified two-sample bootstrap (resample within (z, v, E)
 cells in the experiment and within (z, v) cells in the pre-exposure
-sample, independently), replaying the whole pipeline. Analytical
+sample, independently), replaying the whole pipeline. The intervals of
+the corrected targets are pivoted on the uncorrected estimate, where
+the replicates centre (resampled pi_hat carries a second layer of
+sampling error that the replicate correction removes). Analytical
 delta-method standard errors per v are also reported, split into the
 experimental and pre-exposure-sample contributions.
+
+Precision: tau_E0 and delta_1 extrapolate the within-v line to pi = 0
+and pi = 1, so their standard errors are about pibar / sigma_pi times
+the ATE's (2-3 in typical designs) even with pi known. Noise in pi_hat
+adds to that through the attenuation correction 1/R: with the
+saturated pi model and few pre-exposure observations per (z, v) cell,
+R is itself noisy and the corrected estimates are much more variable
+than the bootstrap reports. A warning is issued when the pooled
+reliability is below R_POOL_WARN; prefer model_pre='logit' (or 'lpm')
+or a larger pre-exposure sample in that case.
 
 Diagnostics: balance and assignment rates; support of the experimental
 cells in the pre-exposure sample; the pi_hat(z, v) table with spread,
@@ -38,13 +51,22 @@ Sensitivity: critical values of the violation slope B, robustness
 values RV (in outcome units), external benchmark against the strongest
 measured modifier in V, and bias-adjusted estimates over a grid of B.
 
+Selection of Z and V (`select`): given candidate lists, every
+admissible (Z subset, V subset) pair is fit with a short bootstrap and
+ranked first by the diagnostics gates (linearity, pooled reliability,
+trimmed leverage, support, bounds falsification net of sampling noise)
+and then by the width of the intervals of the strata parameters
+tau_E0 and delta_1, the main criterion; the best pair is refit with
+the full bootstrap. The robustness values are reported for every pair
+and can be gated on request.
+
 Caveats
 -------
-- sigma_e (and hence the RVs) contain the sampling scatter of the cell
-  ATEs around the line; the bootstrap replicates add a second layer of
-  scatter, so their percentile intervals sit above the point value.
-  `sigma_e_adj` (T minus its mean under the linearity null) is the
-  noise-adjusted version; a value of 0 means no visible violation.
+- The RVs use sigma_pi and sigma_e net of the sampling noise of
+  pi_hat and tau_hat (by_v: sigma_pi_c, sigma_e_c; the raw sigma_pi,
+  sigma_e are shown alongside). Their intervals are basic-bootstrap on
+  the squared scale, so a lower endpoint of 0 means the RV is not
+  distinguishable from 0 at this sample size.
 - The bounds intersection I(v) is the intersection of one interval per
   used cell. With thin cells, cells with pi_hat near 0 or 1 contribute
   near-degenerate intervals and sampling noise alone empties I(v);
@@ -58,18 +80,23 @@ Example
 -------
 >>> from pewate import simulate, estimate
 >>> sim = simulate.data(n_exp=4000, n_pre=2000, seed=1)
->>> fit = estimate.ate(sim.data, Y='Y', E='E', P='P',
+>>> fit = estimate.ate(sim.data['exp'], sim.data['pre'], Y='Y', E='E', P='P',
 ...                    Z=['interest', 'education'],
 ...                    V=['partisanship', 'ideology'], boot=1000, seed=1)
+>>> # or, equivalently, estimate.ate(sim.data, ...) with the dict
 >>> fit.estimates        # tibble: parameter, estimate, se, low, high
 >>> fit.by_v             # per-V-cell lines, leverage, sensitivity
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
 >>> fit.compare(sim)     # error and coverage against the simulated truth
->>> print(fit)
+>>> fit.summary()          # add diagnostics=True, sensitivity=True
+>>> sel = estimate.select(sim.data, Y='Y', E='E', P='P',
+...                       Z=['interest', 'education'],
+...                       V=['partisanship', 'ideology'], seed=1)
+>>> sel.summary()        # ranked combinations; sel.fit is the refit
 '''
 
+import inspect
 import warnings
-from textwrap import dedent
 
 import numpy as np
 import polars as pl
@@ -83,6 +110,9 @@ POSITIVE_LABELS = {'1', 'yes', 'y', 'true', 't', 'favor', 'favour',
 
 MAIN_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
                    'tau_E0_unc', 'delta_1_unc', 'Delta_10_unc']
+
+# pooled reliability of pi_hat below which the saturated pi model warns
+R_POOL_WARN = 0.7
 
 
 # ---------------------------------------------------------------------
@@ -175,10 +205,10 @@ def _safe_div(a, b):
 # ---------------------------------------------------------------------
 class ate():
 
-    def __init__(self, data, pre=None, *,
+    def __init__(self, data_exp, data_pre=None, *,
                  Y='Y', E='E', P='P', Z=None, V=None, levels=None,
                  method='cells', model_pre='saturated', weights='shares',
-                 correct=True, R_floor=.5, min_cell_pre=5, min_cell_exp=2,
+                 correct=True, R_floor=.3, min_cell_pre=5, min_cell_exp=2,
                  exclude_anchors=False, anchor_z=2.0,
                  boot=2000, boot_pre='nonparametric',
                  ci=.95, ci_method='percentile',
@@ -190,11 +220,11 @@ class ate():
 
         Input
         -----
-        data     experimental sample (tibble / polars / pandas) with Y,
-                 E, Z and V; or a dict {'exp': ..., 'pre': ...} such as
-                 simulate.data(...).data, in which case `pre` is taken
-                 from the dict.
-        pre      pre-exposure sample with P, Z and V.
+        data_exp  experimental sample (tibble / polars / pandas) with
+                  Y, E, Z and V; or a dict {'exp': ..., 'pre': ...} such
+                  as simulate.data(...).data, in which case data_pre is
+                  taken from the dict.
+        data_pre  pre-exposure sample with P, Z and V.
 
         Y, E, P  column names of the outcome, the exposure (0/1 or two
                  labels) and the pre-exposure indicator (same).
@@ -216,7 +246,11 @@ class ate():
         model_pre  'saturated' (cell means of P; default), 'lpm' or
                  'logit' (additive in Z and V dummies; extrapolates to
                  experimental cells missing from the pre-exposure
-                 sample, at the cost of the functional form).
+                 sample, at the cost of the functional form). Prefer
+                 'logit' or 'lpm' when the pre-exposure sample is thin
+                 per cell (a warning reports a low pooled reliability):
+                 the saturated pi_hat is then noisy and the attenuation
+                 correction inflates the variance of tau_E0 and delta_1.
         weights  cell weights within v for the line of Step E3:
                  'shares' p_hat(z|v) (default), 'blocked'
                  p_hat(z|v) q(1-q), or 'ivw' 1/nu_hat.
@@ -237,7 +271,11 @@ class ate():
                  'nonparametric' (resample within cells) or 'parametric'
                  (binomial draws of the cell means).
         ci       confidence level. ci_method 'percentile', 'bc'
-                 (bias-corrected percentile) or 'normal'.
+                 (bias-corrected percentile) or 'normal'. With
+                 correct=True the intervals of tau_E0, delta_1 and
+                 Delta_10 (aggregate and per v) under 'percentile' and
+                 'bc' are pivoted on the uncorrected estimate, where
+                 the bootstrap replicates centre.
         linearity_boot  replications for the linearity test null
                  (default: boot).
         benchmark  name of the V variable used as external benchmark
@@ -274,24 +312,51 @@ class ate():
         if weights not in ('shares', 'blocked', 'ivw'):
             raise ValueError("weights must be shares, blocked or ivw")
 
-        if isinstance(data, dict):
-            pre = data['pre']
-            data = data['exp']
-        if pre is None:
-            raise ValueError("The pre-exposure sample `pre` is required")
+        if isinstance(data_exp, dict):
+            data_pre = data_exp['pre']
+            data_exp = data_exp['exp']
+        if data_pre is None:
+            raise ValueError("The pre-exposure sample `data_pre` is required")
         self.names = dict(Y=Y, E=E, P=P, Z=_as_list(Z), V=_as_list(V))
         if not self.names['Z']:
             raise ValueError("At least one Z variable is required")
         self.levels = dict(levels or {})
 
-        self._prepare(_to_polars(data), _to_polars(pre))
+        self._prepare(_to_polars(data_exp), _to_polars(data_pre))
         self._point = self._fit(self._exp_moments(self._y),
                                 self._pre_moments(self._p), self._y)
+        self._check_pre_noise()
         self._bootstrap()
         self._linearity_test()
         self._tables()
         self._diagnostics()
         self._sensitivity(B_grid)
+
+    def _check_pre_noise(self):
+        '''
+        Warn when pi_hat is too noisy for the attenuation correction to
+        be reliable: with the saturated pi model and few pre-exposure
+        observations per cell, the reliability R is itself noisy and
+        dividing by it inflates the variance of tau_E0 and delta_1 well
+        beyond what the bootstrap reports (its replicates centre on the
+        uncorrected line; see `_ci`). Triggered by a pooled reliability
+        below R_POOL_WARN.
+        '''
+        pt = self._point
+        R = float(pt['R_pool'])
+        if self.opts['model_pre'] != 'saturated' or not np.isfinite(R):
+            return
+        if R >= R_POOL_WARN:
+            return
+        n_a = pt['n_a'][pt['use']]
+        mean_na = float(n_a.mean()) if len(n_a) else np.nan
+        warnings.warn(
+            f"Pooled reliability of pi_hat is {R:.2f} (mean {mean_na:.0f} "
+            "pre-exposure observations per used cell): the attenuation "
+            "correction of tau_E0 and delta_1 is noisy and their bootstrap "
+            "intervals may undercover. Use a parametric pi model "
+            "(model_pre='logit' or 'lpm') or a larger pre-exposure sample.",
+            stacklevel=3)
 
     # =================================================================
     # Data preparation
@@ -450,7 +515,8 @@ class ate():
         if 'eta' in mp:
             eta = mp['eta']
         else:
-            eta = _safe_div(pi * (1 - pi), np.maximum(n_a, 1))
+            # unbiased Var(pi_hat) of a cell mean: pi(1-pi)/(n_a-1)
+            eta = _safe_div(pi * (1 - pi), np.maximum(n_a - 1, 1))
 
         ok = ((n0 >= o['min_cell_exp']) & (n1 >= o['min_cell_exp'])
               & np.isfinite(pi) & np.isfinite(tau) & np.isfinite(nu))
@@ -596,35 +662,81 @@ class ate():
         return a, b
 
     def _add_sensitivity(self, out, use_corrected=True):
+        '''
+        Robustness values RV = sqrt(B^2 sigma_pi^2 + sigma_e^2), with
+        sigma_pi^2 and sigma_e^2 the noise-free dispersions of the cell
+        pi and of the cell tau around the line. Their sample analogues
+        Spp and T carry the sampling noise of pi_hat and tau_hat, so
+        they are corrected by their expected noise:
+            Spp_c = Spp - sum w eta (1 - w)
+            T_c   = T - sum w (nu + b_c^2 R eta) (1 - h)
+        with h = w (1 + dpi^2 / Spp) the leverage of the cell in the
+        line, and errors in pi_hat adding b^2 R eta to its residuals.
+
+        RV_*_sq hold the unclipped squares and RV_*_sq_plug the squares
+        with the uncorrected ingredients (Spp, T and the uncorrected
+        line): the RV^2 of the bootstrap world, the pivot of the RV
+        intervals in _ci.
+        '''
         a = out['ac'] if use_corrected else out['a']
         b = out['bc'] if use_corrected else out['b']
         pibar, Spp, T = out['pibar'], out['Spp'], out['T']
+        use, w, vid, M = out['use'], out['w'], self.cell_v, self.M
+        eta = np.where(use, out['eta'], 0.0)
+        nu = np.where(use, out['nu'], 0.0)
+        dpi = np.where(use, out['pi'] - pibar[vid], 0.0)
+        h = w * (1 + _safe_div(dpi ** 2, Spp[vid]))
+        R = out['R']
+        Spp_c = Spp - np.bincount(vid, w * eta * (1 - w), minlength=M)
+        T_c = T - np.bincount(vid, w * (nu + b[vid] ** 2 * R[vid] * eta)
+                              * (1 - h), minlength=M)
+        out['sigma_pi_c'] = np.sqrt(np.maximum(Spp_c, 0))
+        out['sigma_e_c'] = np.sqrt(np.maximum(T_c, 0))
+
+        def put(name, B, S, T, B0, S0, T0):
+            out[f'{name}_sq'] = B ** 2 * S + T
+            out[f'{name}_sq_plug'] = B0 ** 2 * S0 + T0
+            out[name] = np.sqrt(np.maximum(out[f'{name}_sq'], 0))
+
         B_tau = _safe_div(-a, pibar)
         B_delta = _safe_div(a + b, 1 - pibar)
         out['B_tau_E0'] = B_tau
         out['B_delta_1'] = B_delta
         out['B_Delta_10'] = b
-        out['RV_tau_E0'] = np.sqrt(B_tau ** 2 * Spp + T)
-        out['RV_delta_1'] = np.sqrt(B_delta ** 2 * Spp + T)
-        out['RV_Delta_10'] = np.sqrt(b ** 2 * Spp + T)
+        a0, b0 = out['a'], out['b']
+        put('RV_tau_E0', B_tau, Spp_c, T_c, _safe_div(-a0, pibar), Spp, T)
+        put('RV_delta_1', B_delta, Spp_c, T_c,
+            _safe_div(a0 + b0, 1 - pibar), Spp, T)
+        put('RV_Delta_10', b, Spp_c, T_c, b0, Spp, T)
         ok = out['row_ok']
         p = np.where(ok, out['p_v'], 0.0)
         p = p / p.sum() if p.sum() > 0 else p
-        Spp_pool = np.sum(p * np.where(ok, Spp, 0.0))
-        T_pool = np.sum(p * np.where(ok, T, 0.0))
+
+        def pool(x):
+            return np.sum(p * np.where(ok, x, 0.0))
+        Spp_pool, T_pool = pool(Spp), pool(T)
+        Spp_pool_c, T_pool_c = pool(Spp_c), pool(T_c)
         A, Bs, pib = out['tau_E0'], out['Delta_10'], out['pi_hat']
+        A0, Bs0 = out['tau_E0_unc'], out['Delta_10_unc']
         out['sigma_pi_pool'] = np.sqrt(Spp_pool)
         out['sigma_e_pool'] = np.sqrt(T_pool)
+        out['sigma_pi_pool_c'] = np.sqrt(max(Spp_pool_c, 0))
+        out['sigma_e_pool_c'] = np.sqrt(max(T_pool_c, 0))
+        # pooled reliability: share of the pooled spread of pi_hat that
+        # is not sampling noise (1 - pooled noise / pooled Spp)
+        out['R_pool'] = _safe_div(max(Spp_pool_c, 0), Spp_pool)
         out['B_tau_E0_agg'] = -A / pib
         out['B_delta_1_agg'] = (A + Bs) / (1 - pib)
         out['B_Delta_10_agg'] = Bs
-        out['RV_tau_E0_agg'] = np.sqrt((A / pib) ** 2 * Spp_pool + T_pool)
-        out['RV_delta_1_agg'] = np.sqrt(((A + Bs) / (1 - pib)) ** 2
-                                        * Spp_pool + T_pool)
-        out['RV_Delta_10_agg'] = np.sqrt(Bs ** 2 * Spp_pool + T_pool)
+        pooled = (Spp_pool_c, T_pool_c)
+        put('RV_tau_E0_agg', A / pib, *pooled, A0 / pib, Spp_pool, T_pool)
+        put('RV_delta_1_agg', (A + Bs) / (1 - pib), *pooled,
+            (A0 + Bs0) / (1 - pib), Spp_pool, T_pool)
+        put('RV_Delta_10_agg', Bs, *pooled, Bs0, Spp_pool, T_pool)
         for k in ('tau_E0', 'delta_1', 'Delta_10'):
-            rv = np.where(ok, out[f'RV_{k}'], np.nan)
-            out[f'RV_{k}_worst'] = np.nanmin(rv) if ok.any() else np.nan
+            for sfx in ('', '_sq', '_sq_plug'):
+                x = np.where(ok, out[f'RV_{k}{sfx}'], np.nan)
+                out[f'RV_{k}_worst{sfx}'] = np.nanmin(x) if ok.any() else np.nan
 
     # ---- sharp bounds -----------------------------------------------
     def _trimmed_means(self, ys, cs, f):
@@ -721,7 +833,25 @@ class ate():
         self.boot = {k: np.array(v, dtype=float) for k, v in reps.items()}
 
     def _ci(self, key):
-        '''(se, low, high) for a scalar or per-v quantity.'''
+        '''
+        (se, low, high) for a scalar or per-v quantity.
+
+        Quantities whose bootstrap replicates are not centred on the
+        estimate get, for the 'percentile' and 'bc' methods, a basic
+        (pivotal) interval around their value in the bootstrap world:
+        est - quantiles(rep - plug).
+
+        - The attenuation-corrected targets (tau_E0, delta_1, Delta_10
+          and their per-v versions): resampling pi_hat adds a second
+          layer of sampling error, so the replicate correction undoes
+          only that layer and the replicates centre on the uncorrected
+          estimate, which is therefore the plug. Without the pivot the
+          percentile interval is shifted toward the uncorrected value.
+        - The noise-corrected RVs (keys with `<key>_sq_plug`): the same
+          on the squared scale, sq - quantiles(rep_sq - sq_plug),
+          mapped back by sqrt(max(., 0)); the squared scale is smooth
+          at RV = 0, where the RV is not.
+        '''
         est = np.atleast_1d(np.asarray(self._point[key], dtype=float))
         if key not in self.boot:
             return _nan(len(est)), _nan(len(est)), _nan(len(est))
@@ -736,6 +866,21 @@ class ate():
             if m == 'normal':
                 z = stats.norm.ppf(1 - alpha / 2)
                 return se, est - z * se, est + z * se
+            if self.opts['correct'] and key + '_unc' in self.boot:
+                plug = np.atleast_1d(np.asarray(self._point[key + '_unc'],
+                                                dtype=float))
+                d = arr - plug[None, :]
+                lo = est - np.nanpercentile(d, 100 * (1 - alpha / 2), axis=0)
+                hi = est - np.nanpercentile(d, 100 * alpha / 2, axis=0)
+                return se, lo, hi
+            if key + '_sq_plug' in self._point:
+                sq = np.atleast_1d(self._point[key + '_sq'])
+                plug = np.atleast_1d(self._point[key + '_sq_plug'])
+                d = np.atleast_2d(self.boot[key + '_sq'].T).T - plug[None, :]
+                lo = sq - np.nanpercentile(d, 100 * (1 - alpha / 2), axis=0)
+                hi = sq - np.nanpercentile(d, 100 * alpha / 2, axis=0)
+                return (se, np.sqrt(np.maximum(lo, 0)),
+                        np.sqrt(np.maximum(hi, 0)))
             if m == 'bc':
                 lo, hi = _nan(arr.shape[1]), _nan(arr.shape[1])
                 for j in range(arr.shape[1]):
@@ -857,6 +1002,7 @@ class ate():
                                                pt['var_d_exp'] + pt['var_d_pre']),
             'sigma_e': pt['sigma_e'],
             'sigma_e_adj': self.linearity['sigma_e_adj_v'],
+            'sigma_pi_c': pt['sigma_pi_c'], 'sigma_e_c': pt['sigma_e_c'],
             'p_linearity': self.linearity['p_v'],
             'I_tau_empty': pt.get('I_tau_empty', np.zeros(self.M, bool)),
             'tau_E0_in_I': pt.get('tau_E0_v_in_I', np.zeros(self.M, bool)),
@@ -958,7 +1104,8 @@ class ate():
             trimmed_share_tau_E0=float(pt['trim_tau_E0']),
             trimmed_share_delta_1=float(pt['trim_delta_1']),
             R_min=float(np.nanmin(np.where(pt['row_data'], pt['R'], np.nan)))
-            if pt['row_data'].any() else np.nan)
+            if pt['row_data'].any() else np.nan,
+            R_pool=float(pt['R_pool']))
         # 5. linearity
         d['linearity'] = dict(p_global=self.linearity['p_global'],
                               T_global=self.linearity['T_global'],
@@ -1048,8 +1195,11 @@ class ate():
                 delta_1=_safe_div(pt['RV_delta_1_agg'], s_d),
                 Delta_10=_safe_div(pt['RV_Delta_10_agg'], s_t))
         self.info = dict(
+            R_pool=float(pt['R_pool']),
             sigma_pi_pool=float(pt['sigma_pi_pool']),
             sigma_e_pool=float(pt['sigma_e_pool']),
+            sigma_pi_pool_c=float(pt['sigma_pi_pool_c']),
+            sigma_e_pool_c=float(pt['sigma_e_pool_c']),
             sigma_e_adj_pool=float(self.linearity.get('sigma_e_adj_pool',
                                                       np.nan)))
         # bias-adjusted curves
@@ -1065,37 +1215,64 @@ class ate():
             tau_E0(B) = tau_E0 + pibar B
             delta_1(B) = delta_1 - (1 - pibar) B
             Delta_10(B) = Delta_10 - B
-        with bootstrap bands.
+        with bootstrap bands (pivoted on the uncorrected line when the
+        attenuation correction is on, as in `_ci`).
         '''
         B = np.atleast_1d(np.asarray(B, dtype=float))
-        pt = self._point
+        pt, bt, o = self._point, self.boot, self.opts
+        alpha = 1 - o['ci']
+
+        def shift(src, k, Bv, sfx=''):
+            pi = src['pi_hat']
+            return {'tau_E0': src['tau_E0' + sfx] + pi * Bv,
+                    'delta_1': src['delta_1' + sfx] - (1 - pi) * Bv,
+                    'Delta_10': src['Delta_10' + sfx] - Bv}[k]
         rows = []
         for Bv in B:
             row = dict(B=float(Bv))
-            vals = {'tau_E0': pt['tau_E0'] + pt['pi_hat'] * Bv,
-                    'delta_1': pt['delta_1'] - (1 - pt['pi_hat']) * Bv,
-                    'Delta_10': pt['Delta_10'] - Bv}
-            for k, v in vals.items():
-                row[k] = float(v)
-                if self.boot:
-                    bt = {'tau_E0': self.boot['tau_E0'] + self.boot['pi_hat'] * Bv,
-                          'delta_1': self.boot['delta_1']
-                          - (1 - self.boot['pi_hat']) * Bv,
-                          'Delta_10': self.boot['Delta_10'] - Bv}[k]
-                    alpha = 1 - self.opts['ci']
-                    with warnings.catch_warnings():
-                        warnings.simplefilter('ignore')
-                        row[k + '_low'] = float(np.nanpercentile(bt, 100 * alpha / 2))
-                        row[k + '_high'] = float(np.nanpercentile(
-                            bt, 100 * (1 - alpha / 2)))
-                else:
+            for k in ('tau_E0', 'delta_1', 'Delta_10'):
+                est = float(shift(pt, k, Bv))
+                row[k] = est
+                if not bt:
                     row[k + '_low'] = row[k + '_high'] = np.nan
+                    continue
+                rep = shift(bt, k, Bv)
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore')
+                    if o['correct']:
+                        # replicates centre on the uncorrected line
+                        d = rep - shift(pt, k, Bv, '_unc')
+                        lo = est - np.nanpercentile(d, 100 * (1 - alpha / 2))
+                        hi = est - np.nanpercentile(d, 100 * alpha / 2)
+                    else:
+                        lo = np.nanpercentile(rep, 100 * alpha / 2)
+                        hi = np.nanpercentile(rep, 100 * (1 - alpha / 2))
+                row[k + '_low'], row[k + '_high'] = float(lo), float(hi)
             rows.append(row)
         return tp.tibble(pl.DataFrame(rows))
 
     # =================================================================
     # User methods
     # =================================================================
+    @property
+    def nobs(self):
+        '''Experimental observations in the cells used by the outcome
+        model (both arms, cells passing the support and anchor filters).
+        Rows dropped for missing values or unused cells are excluded;
+        `n['exp']` is the count before the cell filter.'''
+        pt = self._point
+        return int(np.sum((pt['n0'] + pt['n1'])[pt['use']]))
+
+    @property
+    def nobs_pre(self):
+        '''Pre-exposure observations used by the pi model: those in the
+        used cells for the saturated model, all rows for the additive
+        lpm/logit (every row informs every fitted cell).'''
+        if self.opts['model_pre'] != 'saturated':
+            return int(self.n['pre'])
+        pt = self._point
+        return int(np.sum(pt['n_a'][pt['use']]))
+
     def tidy(self):
         return self.estimates
 
@@ -1118,56 +1295,466 @@ class ate():
                              .cast(pl.Int64)))
         return tp.tibble(res)
 
-    def summary(self):
-        print(self.__repr__())
+    def summary(self, diagnostics=False, sensitivity=False):
+        '''
+        Print the estimates.
 
-    def __repr__(self):
-        pt, d = self._point, self.diagnostics
-        est = self.estimates.to_polars()
-        lines = []
-        for r in est.iter_rows(named=True):
-            lines.append(f"        {r['parameter']:12s} {r['estimate']:8.4f}  "
-                         f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
-        est_txt = "\n".join(lines)
-        rv = self.sensitivity.to_polars().filter(pl.col('scope') == 'agg')
-        rv_txt = "\n".join(
-            f"        RV_{r['conclusion']:9s} {r['RV']:8.4f}  "
-            f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]   B* = {r['B_critical']:.4f}"
-            for r in rv.iter_rows(named=True))
-        k = self.benchmark.get('k', {})
-        k_txt = (f"k = RV/sigma_{self.benchmark['variable']}: "
-                 + ", ".join(f"{a}={float(b):.2f}" for a, b in k.items())
-                 if k else "no V benchmark")
+        diagnostics  also print the diagnostics block (balance,
+                     support, leverage, linearity, bounds, anchors).
+        sensitivity  also print the robustness values of the pooled
+                     line and the V benchmark.
+        '''
         o = self.opts
-        s = f'''\
-        ==============================================================
-        Pre-exposure design: (tau_E0, delta_1, pi)
-        --------------------------------------------------------------
-        Experimental n = {self.n['exp']}; pre-exposure n_a = {self.n['pre']}
-        Z = {self.names['Z']}  ({self.K} levels)
-        V = {self.names['V'] or 'none'}  ({self.M} cells)
-        Coding: Y {self.coding['Y']}; E {self.coding['E']}; P {self.coding['P']}
-        Method: {o['method']}; pi model: {o['model_pre']}; weights: {o['weights']};
-        attenuation correction: {o['correct']}; bootstrap: {o['boot']} ({o['boot_pre']}, {o['ci_method']} {int(o['ci']*100)}% CI)
+        rule = '-' * 62
+        s = [
+            '=' * 62,
+            'Pre-exposure design: (tau_E0, delta_1, pi)',
+            rule,
+            f"Experimental n = {self.n['exp']} ({self.nobs} in used cells); "
+            f"pre-exposure n_a = {self.n['pre']} ({self.nobs_pre} used)",
+            f"Z = {self.names['Z']}  ({self.K} levels)",
+            f"V = {self.names['V'] or 'none'}  ({self.M} cells)",
+            f"Coding: Y {self.coding['Y']}; E {self.coding['E']}; P {self.coding['P']}",
+            f"Method: {o['method']}; pi model: {o['model_pre']}; weights: {o['weights']};",
+            f"attenuation correction: {o['correct']}; bootstrap: {o['boot']} "
+            f"({o['boot_pre']}, {o['ci_method']} {int(o['ci']*100)}% CI)",
+            '',
+            'Estimates                    est.      (se)      CI',
+            rule,
+        ]
+        for r in self.estimates.to_polars().iter_rows(named=True):
+            s.append(f"{r['parameter']:12s} {r['estimate']:8.4f}  "
+                     f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
+        s.append('(_unc = without the attenuation correction)')
 
-        Estimates                    est.      (se)      CI
-        --------------------------------------------------------------
-{est_txt}
-        (_unc = without the attenuation correction)
+        if diagnostics:
+            d = self.diagnostics
+            ar, su, lv = d['assignment_rate'], d['support'], d['leverage']
+            li, bd = d['linearity'], d['bounds']
+            s += [
+                '',
+                'Diagnostics',
+                rule,
+                f"assignment rate: mean {ar['mean']:.3f} (min {ar['min']:.3f}, "
+                f"max {ar['max']:.3f})",
+                f"support: {su['exp_cells']} experimental cells; "
+                f"{su['unsupported_cells']} below the pre-exposure floor "
+                f"({su['unsupported_share']:.1%} of units); "
+                f"{su['dropped_cells']} dropped ({su['dropped_share']:.1%})",
+                f"leverage: {lv['rows_retained']}/{lv['rows']} V rows retained; "
+                f"trimmed weight share tau_E0 {lv['trimmed_share_tau_E0']:.1%}, "
+                f"delta_1 {lv['trimmed_share_delta_1']:.1%}; min R {lv['R_min']:.3f}, "
+                f"pooled R {lv['R_pool']:.3f}",
+                f"linearity: global p = {li['p_global']:.3f} "
+                f"({li['testable_rows']} testable rows); "
+                f"sigma_e pooled {self.info['sigma_e_pool']:.4f} "
+                f"(noise-corrected {self.info['sigma_e_pool_c']:.4f}); "
+                f"sigma_pi pooled {self.info['sigma_pi_pool']:.4f} "
+                f"(noise-corrected {self.info['sigma_pi_pool_c']:.4f})",
+                f"bounds: rows with empty I_tau {bd['rows_I_tau_empty']}, "
+                f"empty I_delta {bd['rows_I_delta_empty']}; "
+                f"tau_E0(v) outside I_tau {bd['rows_tau_E0_outside']}, "
+                f"delta_1(v) outside I_delta {bd['rows_delta_1_outside']}",
+                f"anchor cells: {0 if d['anchors'] is None else d['anchors'].nrow}",
+                f"ATE identity gap: {d['ate_identity_gap']:.2e} "
+                "(exact for method='cells' with weights='shares')",
+            ]
 
-        Diagnostics
-        --------------------------------------------------------------
-        assignment rate: mean {d['assignment_rate']['mean']:.3f} (min {d['assignment_rate']['min']:.3f}, max {d['assignment_rate']['max']:.3f})
-        support: {d['support']['exp_cells']} experimental cells; {d['support']['unsupported_cells']} below the pre-exposure floor ({d['support']['unsupported_share']:.1%} of units); {d['support']['dropped_cells']} dropped ({d['support']['dropped_share']:.1%})
-        leverage: {d['leverage']['rows_retained']}/{d['leverage']['rows']} V rows retained; trimmed weight share tau_E0 {d['leverage']['trimmed_share_tau_E0']:.1%}, delta_1 {d['leverage']['trimmed_share_delta_1']:.1%}; min R {d['leverage']['R_min']:.3f}
-        linearity: global p = {d['linearity']['p_global']:.3f} ({d['linearity']['testable_rows']} testable rows); sigma_e pooled {self.info['sigma_e_pool']:.4f} (noise-adjusted {self.info['sigma_e_adj_pool']:.4f}); sigma_pi pooled {self.info['sigma_pi_pool']:.4f}
-        bounds: rows with empty I_tau {d['bounds']['rows_I_tau_empty']}, empty I_delta {d['bounds']['rows_I_delta_empty']}; tau_E0(v) outside I_tau {d['bounds']['rows_tau_E0_outside']}, delta_1(v) outside I_delta {d['bounds']['rows_delta_1_outside']}
-        anchor cells: {0 if d['anchors'] is None else d['anchors'].nrow}
-        ATE identity gap: {d['ate_identity_gap']:.2e} (exact for method='cells' with weights='shares')
+        if sensitivity:
+            rv = self.sensitivity.to_polars().filter(pl.col('scope') == 'agg')
+            s += ['', 'Sensitivity (pooled line; worst-case rows in .sensitivity)',
+                  rule]
+            for r in rv.iter_rows(named=True):
+                s.append(f"RV_{r['conclusion']:9s} {r['RV']:8.4f}  "
+                         f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]   "
+                         f"B* = {r['B_critical']:.4f}")
+            k = self.benchmark.get('k', {})
+            s.append(f"k = RV/sigma_{self.benchmark['variable']}: "
+                     + ", ".join(f"{a}={float(b):.2f}" for a, b in k.items())
+                     if k else "no V benchmark")
 
-        Sensitivity (pooled line; worst-case rows in .sensitivity)
-        --------------------------------------------------------------
-{rv_txt}
-        {k_txt}
-        =============================================================='''
-        return dedent(s)
+        s.append('=' * 62)
+        print('\n'.join(s))
+
+
+# ---------------------------------------------------------------------
+# Automatic selection of Z and V
+# ---------------------------------------------------------------------
+SELECT_GATES = dict(linearity_alpha=.05, R_pool=R_POOL_WARN,
+                    max_trimmed=.2, max_dropped=.2, bounds=True,
+                    rv_positive=False, min_k=None)
+
+# the gates, in reporting order, with the short code used in summary()
+_GATE_CODES = [('linearity', 'L'), ('R_pool', 'R'), ('trimmed', 'T'),
+               ('support', 'S'), ('bounds', 'B'), ('sensitivity', 'V'),
+               ('benchmark', 'K')]
+
+
+def _subsets(items, lo, hi):
+    from itertools import combinations
+    hi = len(items) if hi is None else min(hi, len(items))
+    for k in range(lo, hi + 1):
+        yield from combinations(items, k)
+
+
+class select():
+
+    def __init__(self, data_exp, data_pre=None, *,
+                 Y='Y', E='E', P='P', Z=None, V=None,
+                 min_Z=1, max_Z=2, max_V=2, include_no_V=True,
+                 target=('tau_E0', 'delta_1'), criterion='sum',
+                 boot=300, refit_boot=2000, refit=True, gates=None,
+                 keep_fits=True, verbose=False, seed=None, **options):
+        '''
+        Search the Z / V specification that gives the most precise
+        strata parameters among the combinations that pass the
+        diagnostics and the sensitivity checks.
+
+        Every admissible pair (Z subset, V subset) built from the
+        candidate lists is fit with `ate` and a short bootstrap. The
+        combinations are then ranked (1) by whether they pass all the
+        gates below, (2) by the number of gates passed, and (3) by the
+        width of the confidence intervals of the strata parameters,
+        the main criterion. The best combination is refit with the
+        full bootstrap.
+
+        Input
+        -----
+        data_exp, data_pre, Y, E, P  as in `ate`.
+        Z        candidate pre-exposure predictors (list of column
+                 names). Required.
+        V        candidate adjustment variables. May overlap with Z:
+                 a variable is never used in both roles at once.
+        min_Z, max_Z   size range of the Z subsets (default 1 to 2).
+        max_V    largest V subset (default 2). include_no_V also tries
+                 the unconditional analysis (V = none).
+        target   strata parameters whose interval width is minimised:
+                 any of 'tau_E0', 'delta_1', 'Delta_10' (default the
+                 first two).
+        criterion  'sum' (default) or 'max' of the target widths. The
+                 width is the normal-approximation width 2 z se from
+                 the screening bootstrap, which is stable with few
+                 replications; the refit uses your ci_method.
+        boot     screening bootstrap replications per combination
+                 (default 300; the linearity test uses the same).
+        refit_boot, refit  replications of the final fit of the best
+                 combination (default 2000); refit=False skips it.
+        gates    dict overriding SELECT_GATES:
+                   linearity_alpha  fail if the global linearity p-value
+                                    is below this (None to skip)
+                   R_pool           minimum pooled reliability of pi_hat
+                   max_trimmed      maximum weight share trimmed for
+                                    lack of leverage (tau_E0 or delta_1)
+                   max_dropped      maximum share of experimental units
+                                    in dropped cells
+                   bounds           fail if in any retained V row the
+                                    interval of tau_E0(v) or delta_1(v)
+                                    is disjoint from the bootstrap range
+                                    of its sharp-bounds intersection
+                                    (falsification beyond sampling noise;
+                                    the point intersection alone empties
+                                    by noise with many cells per row)
+                   rv_positive      fail if the pooled robustness value
+                                    of a target is 0. Off by default: the
+                                    noise-corrected RV clips to 0 by
+                                    chance when separability holds
+                   min_k            minimum benchmark ratio k = RV /
+                                    sigma_V of the targets (None to skip)
+                 The robustness values and k are always reported; with
+                 the default gates, sensitivity enters the table, not
+                 the ranking.
+        keep_fits  keep the screening `ate` objects in `fits`.
+        verbose  print each combination as it is fit.
+        seed     integer seed.
+        options  any other `ate` option (method, model_pre, weights,
+                 correct, R_floor, ci, ci_method, levels, ...), applied
+                 to every fit.
+
+        Output
+        ------
+        An object with:
+          .table   tibble, one row per combination, ranked: Z, V,
+                   sizes, estimates and SEs of the strata parameters,
+                   the width criterion, the gate metrics, one ok_<gate>
+                   flag per active gate, n_pass, pass_all, rank, and
+                   the error message of combinations that failed to fit.
+          .active_gates  names of the gates in use.
+          .best    dict(Z=[...], V=[...]) of the top-ranked combination.
+          .fit     the refit `ate` object of the best combination
+                   (None when refit=False).
+          .fits    dict {(Z tuple, V tuple): screening ate} if kept.
+          .summary()  print the ranked table.
+        '''
+        for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
+            if k in options:
+                raise TypeError(f"{k!r} is controlled by select")
+        known = inspect.signature(ate.__init__).parameters
+        unknown = set(options) - set(known)
+        if unknown:
+            raise TypeError(f"Unknown ate option(s): {sorted(unknown)}")
+        Zc, Vc = _as_list(Z), _as_list(V)
+        if not Zc:
+            raise ValueError("At least one Z candidate is required")
+        target = _as_list(target)
+        bad = set(target) - {'tau_E0', 'delta_1', 'Delta_10'}
+        if bad:
+            raise ValueError(f"target must be among tau_E0, delta_1, "
+                             f"Delta_10; got {bad}")
+        if criterion not in ('sum', 'max'):
+            raise ValueError("criterion must be 'sum' or 'max'")
+        self.gates = {**SELECT_GATES, **(gates or {})}
+        unknown = set(self.gates) - set(SELECT_GATES)
+        if unknown:
+            raise ValueError(f"Unknown gate(s): {sorted(unknown)}")
+        self.active_gates = self._active_gates()
+        self.candidates = dict(Z=Zc, V=Vc)
+        self.target, self.criterion = target, criterion
+        self.options = dict(options)
+        self.names = dict(Y=Y, E=E, P=P)
+        self.opts = dict(min_Z=min_Z, max_Z=max_Z, max_V=max_V,
+                         include_no_V=include_no_V, boot=boot,
+                         refit_boot=refit_boot, seed=seed)
+        self.rng = np.random.default_rng(seed)
+
+        if isinstance(data_exp, dict):
+            data_pre = data_exp['pre']
+            data_exp = data_exp['exp']
+        if data_pre is None:
+            raise ValueError("The pre-exposure sample `data_pre` is required")
+        self._data = (data_exp, data_pre)
+
+        self.combinations = self._combinations()
+        if not self.combinations:
+            raise ValueError("No admissible (Z, V) combination")
+        self.fits = {}
+        rows = []
+        for i, (Zs, Vs) in enumerate(self.combinations):
+            if verbose:
+                print(f"[{i + 1}/{len(self.combinations)}] Z={list(Zs)} "
+                      f"V={list(Vs) or 'none'}", flush=True)
+            fit, err = self._screen(Zs, Vs)
+            if keep_fits and fit is not None:
+                self.fits[(Zs, Vs)] = fit
+            rows.append(self._row(Zs, Vs, fit, err))
+        self.table = self._rank(rows)
+        top = self.table.to_polars().row(0, named=True)
+        self.best = dict(Z=list(self._combinations_by_label[top['Z']]),
+                         V=list(self._combinations_by_label[top['V']]))
+        self.fit = None
+        if refit and np.isfinite(top['width']):
+            self.fit = ate(data_exp, data_pre, Y=Y, E=E, P=P,
+                           Z=self.best['Z'], V=self.best['V'] or None,
+                           boot=refit_boot,
+                           seed=int(self.rng.integers(2 ** 31)),
+                           **self.options)
+        elif refit:
+            warnings.warn("No combination produced finite intervals for "
+                          "the targets; nothing to refit", stacklevel=2)
+
+    # -----------------------------------------------------------------
+    def _active_gates(self):
+        g = self.gates
+        on = dict(linearity=g['linearity_alpha'] is not None,
+                  R_pool=g['R_pool'] is not None,
+                  trimmed=g['max_trimmed'] is not None,
+                  support=g['max_dropped'] is not None,
+                  bounds=bool(g['bounds']),
+                  sensitivity=bool(g['rv_positive']),
+                  benchmark=g['min_k'] is not None)
+        return [name for name, _ in _GATE_CODES if on[name]]
+
+    def _combinations(self):
+        o = self.opts
+        Zc, Vc = self.candidates['Z'], self.candidates['V']
+        Vsets = list(_subsets(Vc, 0 if o['include_no_V'] else 1,
+                              o['max_V']))
+        if not Vsets:
+            Vsets = [()]
+        combos = []
+        self._combinations_by_label = {}
+        for Zs in _subsets(Zc, max(o['min_Z'], 1), o['max_Z']):
+            self._combinations_by_label[self._lab(Zs)] = Zs
+            for Vs in Vsets:
+                self._combinations_by_label[self._lab(Vs)] = Vs
+                if set(Zs) & set(Vs):
+                    continue
+                combos.append((Zs, Vs))
+        return combos
+
+    @staticmethod
+    def _lab(names):
+        return '+'.join(names) if names else 'none'
+
+    def _screen(self, Zs, Vs):
+        data_exp, data_pre = self._data
+        nm = self.names
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                fit = ate(data_exp, data_pre, Y=nm['Y'], E=nm['E'],
+                          P=nm['P'], Z=list(Zs), V=list(Vs) or None,
+                          boot=self.opts['boot'],
+                          seed=int(self.rng.integers(2 ** 31)),
+                          **self.options)
+            return fit, None
+        except Exception as e:      # a combination that cannot be fit
+            return None, f"{type(e).__name__}: {e}"
+
+    def _row(self, Zs, Vs, fit, err):
+        g = self.gates
+        row = dict(Z=self._lab(Zs), V=self._lab(Vs),
+                   n_Z=len(Zs), n_V=len(Vs))
+        metrics = ['K', 'M', 'nobs', 'nobs_pre', 'R_pool', 'p_linearity',
+                   'trimmed', 'dropped', 'rows_outside_I',
+                   'RV_tau_E0', 'RV_delta_1', 'RV_Delta_10',
+                   'k_tau_E0', 'k_delta_1']
+        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        gates = self.active_gates
+        if fit is None:
+            row.update({m: np.nan for m in metrics})
+            for p in params:
+                row[p] = row[p + '_se'] = row[p + '_width'] = np.nan
+            row['width'] = np.nan
+            row.update({f'ok_{k}': False for k in gates})
+            row['error'] = err
+            return row
+
+        ci = fit.opts['ci']
+        z = stats.norm.ppf(1 - (1 - ci) / 2)
+        est = {r['parameter']: r for r in
+               fit.estimates.to_polars().iter_rows(named=True)}
+        for p in params:
+            row[p] = est[p]['estimate']
+            row[p + '_se'] = est[p]['se']
+            row[p + '_width'] = 2 * z * est[p]['se']
+        widths = np.array([row[t + '_width'] for t in self.target])
+        row['width'] = (float(widths.sum()) if self.criterion == 'sum'
+                        else float(widths.max()))
+        if not all(np.isfinite(row[t]) for t in self.target):
+            row['width'] = np.nan      # no estimate, whatever the replicates
+
+        d, s = fit.diagnostics, fit.sensitivity.to_polars()
+        rv = {(r['conclusion'], r['scope']): r['RV']
+              for r in s.iter_rows(named=True)}
+        # rows whose target interval is disjoint from the bootstrap
+        # range of the bounds intersection (NaN comparisons are False)
+        by_v = fit.by_v.to_polars()
+        c = pl.col
+        outside = by_v.filter(c('retained') & (
+            (c('tau_E0_high') < c('I_tau_lo_low'))
+            | (c('tau_E0_low') > c('I_tau_hi_high'))
+            | (c('delta_1_high') < c('I_delta_lo_low'))
+            | (c('delta_1_low') > c('I_delta_hi_high')))).height
+        kk = fit.benchmark.get('k', {})
+        row.update({
+            'K': fit.K, 'M': fit.M, 'nobs': fit.nobs, 'nobs_pre': fit.nobs_pre,
+            'R_pool': fit.info['R_pool'],
+            'p_linearity': d['linearity']['p_global'],
+            'trimmed': round(max(d['leverage']['trimmed_share_tau_E0'],
+                                 d['leverage']['trimmed_share_delta_1'],
+                                 0.0), 10),
+            'dropped': d['support']['dropped_share'],
+            'rows_outside_I': outside,
+            'RV_tau_E0': rv[('tau_E0', 'agg')],
+            'RV_delta_1': rv[('delta_1', 'agg')],
+            'RV_Delta_10': rv[('Delta_10', 'agg')],
+            'k_tau_E0': float(kk.get('tau_E0', np.nan)),
+            'k_delta_1': float(kk.get('delta_1', np.nan)),
+        })
+
+        def ge(x, thr):          # nan (not computable) does not fail
+            return bool(not np.isfinite(x) or x >= thr)
+
+        def le(x, thr):
+            return bool(not np.isfinite(x) or x <= thr)
+
+        ktargets = [t for t in self.target if t != 'Delta_10']
+        checks = dict(
+            linearity=lambda: ge(row['p_linearity'], g['linearity_alpha']),
+            R_pool=lambda: ge(row['R_pool'], g['R_pool']),
+            trimmed=lambda: le(row['trimmed'], g['max_trimmed']),
+            support=lambda: le(row['dropped'], g['max_dropped']),
+            bounds=lambda: outside == 0,
+            sensitivity=lambda: all(np.isfinite(row[f'RV_{t}'])
+                                    and row[f'RV_{t}'] > 0
+                                    for t in self.target),
+            benchmark=lambda: all(ge(row[f'k_{t}'], g['min_k'])
+                                  for t in ktargets))
+        finite = np.isfinite(row['width'])
+        for k in gates:      # no estimate: every gate fails
+            row[f'ok_{k}'] = bool(finite and checks[k]())
+        row['error'] = None
+        return row
+
+    def _rank(self, rows):
+        gates = [f'ok_{name}' for name in self.active_gates]
+        for r in rows:
+            r['n_pass'] = int(sum(r[k] for k in gates))
+            r['pass_all'] = bool(r['n_pass'] == len(gates))
+        order = sorted(
+            range(len(rows)),
+            key=lambda i: (not rows[i]['pass_all'], -rows[i]['n_pass'],
+                           rows[i]['width'] if np.isfinite(rows[i]['width'])
+                           else np.inf))
+        rows = [rows[i] for i in order]
+        for rk, r in enumerate(rows, 1):
+            r['rank'] = rk
+        first = ['rank', 'Z', 'V', 'pass_all', 'n_pass', 'width']
+        df = pl.DataFrame(rows, infer_schema_length=None)
+        df = df.select(first + [c for c in df.columns if c not in first])
+        return tp.tibble(df)
+
+    # -----------------------------------------------------------------
+    def summary(self, n=10):
+        '''
+        Print the ranked combinations.
+
+        n  number of rows to print (None for all). The `gates` column
+           lists the codes of the active gates passed: L linearity, R
+           pooled reliability, T trimmed share, S support, B bounds, V
+           robustness values > 0, K benchmark ratio.
+        '''
+        df = self.table.to_polars()
+        rows = df.iter_rows(named=True)
+        tot = df.height
+        shown = list(rows)[:tot if n is None else n]
+        active = [(n, c) for n, c in _GATE_CODES if n in self.active_gates]
+        codes = ''.join(c for _, c in active)
+        legend = dict(L='linearity', R='pooled reliability',
+                      T='trimmed share', S='support', B='bounds',
+                      V='RV > 0', K='benchmark k')
+        rule = '-' * 100
+        s = ['=' * 100,
+             f"Selection of Z and V: {tot} combinations "
+             f"({len(self.combinations)} tried); criterion: {self.criterion} "
+             f"of {int(self.options.get('ci', .95) * 100)}% CI widths of "
+             f"{', '.join(self.target)}",
+             f"candidates Z = {self.candidates['Z']}; "
+             f"V = {self.candidates['V'] or 'none'}; screening bootstrap "
+             f"{self.opts['boot']}",
+             f"best: Z = {self.best['Z']}, V = {self.best['V'] or 'none'}",
+             '',
+             f"{'rank':>4} {'Z':<24} {'V':<24} {'width':>7} "
+             f"{'tau_E0 (se)':>17} {'delta_1 (se)':>17} "
+             f"{'R_pool':>6} {'p_lin':>5} {'RV_t':>6} {'RV_d':>6} gates",
+             rule]
+        for r in shown:
+            passed = ''.join(c for name, c in active if r[f'ok_{name}'])
+            if r['error']:
+                s.append(f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                         f"error: {r['error'][:60]}")
+                continue
+            s.append(
+                f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                f"{r['width']:7.4f} "
+                f"{r['tau_E0']:8.4f} ({r['tau_E0_se']:.4f}) "
+                f"{r['delta_1']:8.4f} ({r['delta_1_se']:.4f}) "
+                f"{r['R_pool']:6.3f} {r['p_linearity']:5.3f} "
+                f"{r['RV_tau_E0']:6.3f} {r['RV_delta_1']:6.3f} "
+                f"{passed:<{len(codes)}}{'  *' if r['pass_all'] else ''}")
+        if tot > len(shown):
+            s.append(f"... {tot - len(shown)} more rows in .table")
+        s.append("gates: " + ", ".join(f"{c} {legend[c]}" for _, c in active)
+                 + "; * all passed")
+        s.append('=' * 100)
+        print('\n'.join(s))

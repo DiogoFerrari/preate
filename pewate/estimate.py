@@ -51,6 +51,15 @@ Sensitivity: critical values of the violation slope B, robustness
 values RV (in outcome units), external benchmark against the strongest
 measured modifier in V, and bias-adjusted estimates over a grid of B.
 
+Selection of Z and V (`select`): given candidate lists, every
+admissible (Z subset, V subset) pair is fit with a short bootstrap and
+ranked first by the diagnostics gates (linearity, pooled reliability,
+trimmed leverage, support, bounds falsification net of sampling noise)
+and then by the width of the intervals of the strata parameters
+tau_E0 and delta_1, the main criterion; the best pair is refit with
+the full bootstrap. The robustness values are reported for every pair
+and can be gated on request.
+
 Caveats
 -------
 - The RVs use sigma_pi and sigma_e net of the sampling noise of
@@ -80,8 +89,13 @@ Example
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
 >>> fit.compare(sim)     # error and coverage against the simulated truth
 >>> fit.summary()          # add diagnostics=True, sensitivity=True
+>>> sel = estimate.select(sim.data, Y='Y', E='E', P='P',
+...                       Z=['interest', 'education'],
+...                       V=['partisanship', 'ideology'], seed=1)
+>>> sel.summary()        # ranked combinations; sel.fit is the refit
 '''
 
+import inspect
 import warnings
 
 import numpy as np
@@ -1360,4 +1374,387 @@ class ate():
                      if k else "no V benchmark")
 
         s.append('=' * 62)
+        print('\n'.join(s))
+
+
+# ---------------------------------------------------------------------
+# Automatic selection of Z and V
+# ---------------------------------------------------------------------
+SELECT_GATES = dict(linearity_alpha=.05, R_pool=R_POOL_WARN,
+                    max_trimmed=.2, max_dropped=.2, bounds=True,
+                    rv_positive=False, min_k=None)
+
+# the gates, in reporting order, with the short code used in summary()
+_GATE_CODES = [('linearity', 'L'), ('R_pool', 'R'), ('trimmed', 'T'),
+               ('support', 'S'), ('bounds', 'B'), ('sensitivity', 'V'),
+               ('benchmark', 'K')]
+
+
+def _subsets(items, lo, hi):
+    from itertools import combinations
+    hi = len(items) if hi is None else min(hi, len(items))
+    for k in range(lo, hi + 1):
+        yield from combinations(items, k)
+
+
+class select():
+
+    def __init__(self, data_exp, data_pre=None, *,
+                 Y='Y', E='E', P='P', Z=None, V=None,
+                 min_Z=1, max_Z=2, max_V=2, include_no_V=True,
+                 target=('tau_E0', 'delta_1'), criterion='sum',
+                 boot=300, refit_boot=2000, refit=True, gates=None,
+                 keep_fits=True, verbose=False, seed=None, **options):
+        '''
+        Search the Z / V specification that gives the most precise
+        strata parameters among the combinations that pass the
+        diagnostics and the sensitivity checks.
+
+        Every admissible pair (Z subset, V subset) built from the
+        candidate lists is fit with `ate` and a short bootstrap. The
+        combinations are then ranked (1) by whether they pass all the
+        gates below, (2) by the number of gates passed, and (3) by the
+        width of the confidence intervals of the strata parameters,
+        the main criterion. The best combination is refit with the
+        full bootstrap.
+
+        Input
+        -----
+        data_exp, data_pre, Y, E, P  as in `ate`.
+        Z        candidate pre-exposure predictors (list of column
+                 names). Required.
+        V        candidate adjustment variables. May overlap with Z:
+                 a variable is never used in both roles at once.
+        min_Z, max_Z   size range of the Z subsets (default 1 to 2).
+        max_V    largest V subset (default 2). include_no_V also tries
+                 the unconditional analysis (V = none).
+        target   strata parameters whose interval width is minimised:
+                 any of 'tau_E0', 'delta_1', 'Delta_10' (default the
+                 first two).
+        criterion  'sum' (default) or 'max' of the target widths. The
+                 width is the normal-approximation width 2 z se from
+                 the screening bootstrap, which is stable with few
+                 replications; the refit uses your ci_method.
+        boot     screening bootstrap replications per combination
+                 (default 300; the linearity test uses the same).
+        refit_boot, refit  replications of the final fit of the best
+                 combination (default 2000); refit=False skips it.
+        gates    dict overriding SELECT_GATES:
+                   linearity_alpha  fail if the global linearity p-value
+                                    is below this (None to skip)
+                   R_pool           minimum pooled reliability of pi_hat
+                   max_trimmed      maximum weight share trimmed for
+                                    lack of leverage (tau_E0 or delta_1)
+                   max_dropped      maximum share of experimental units
+                                    in dropped cells
+                   bounds           fail if in any retained V row the
+                                    interval of tau_E0(v) or delta_1(v)
+                                    is disjoint from the bootstrap range
+                                    of its sharp-bounds intersection
+                                    (falsification beyond sampling noise;
+                                    the point intersection alone empties
+                                    by noise with many cells per row)
+                   rv_positive      fail if the pooled robustness value
+                                    of a target is 0. Off by default: the
+                                    noise-corrected RV clips to 0 by
+                                    chance when separability holds
+                   min_k            minimum benchmark ratio k = RV /
+                                    sigma_V of the targets (None to skip)
+                 The robustness values and k are always reported; with
+                 the default gates, sensitivity enters the table, not
+                 the ranking.
+        keep_fits  keep the screening `ate` objects in `fits`.
+        verbose  print each combination as it is fit.
+        seed     integer seed.
+        options  any other `ate` option (method, model_pre, weights,
+                 correct, R_floor, ci, ci_method, levels, ...), applied
+                 to every fit.
+
+        Output
+        ------
+        An object with:
+          .table   tibble, one row per combination, ranked: Z, V,
+                   sizes, estimates and SEs of the strata parameters,
+                   the width criterion, the gate metrics, one ok_<gate>
+                   flag per active gate, n_pass, pass_all, rank, and
+                   the error message of combinations that failed to fit.
+          .active_gates  names of the gates in use.
+          .best    dict(Z=[...], V=[...]) of the top-ranked combination.
+          .fit     the refit `ate` object of the best combination
+                   (None when refit=False).
+          .fits    dict {(Z tuple, V tuple): screening ate} if kept.
+          .summary()  print the ranked table.
+        '''
+        for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
+            if k in options:
+                raise TypeError(f"{k!r} is controlled by select")
+        known = inspect.signature(ate.__init__).parameters
+        unknown = set(options) - set(known)
+        if unknown:
+            raise TypeError(f"Unknown ate option(s): {sorted(unknown)}")
+        Zc, Vc = _as_list(Z), _as_list(V)
+        if not Zc:
+            raise ValueError("At least one Z candidate is required")
+        target = _as_list(target)
+        bad = set(target) - {'tau_E0', 'delta_1', 'Delta_10'}
+        if bad:
+            raise ValueError(f"target must be among tau_E0, delta_1, "
+                             f"Delta_10; got {bad}")
+        if criterion not in ('sum', 'max'):
+            raise ValueError("criterion must be 'sum' or 'max'")
+        self.gates = {**SELECT_GATES, **(gates or {})}
+        unknown = set(self.gates) - set(SELECT_GATES)
+        if unknown:
+            raise ValueError(f"Unknown gate(s): {sorted(unknown)}")
+        self.active_gates = self._active_gates()
+        self.candidates = dict(Z=Zc, V=Vc)
+        self.target, self.criterion = target, criterion
+        self.options = dict(options)
+        self.names = dict(Y=Y, E=E, P=P)
+        self.opts = dict(min_Z=min_Z, max_Z=max_Z, max_V=max_V,
+                         include_no_V=include_no_V, boot=boot,
+                         refit_boot=refit_boot, seed=seed)
+        self.rng = np.random.default_rng(seed)
+
+        if isinstance(data_exp, dict):
+            data_pre = data_exp['pre']
+            data_exp = data_exp['exp']
+        if data_pre is None:
+            raise ValueError("The pre-exposure sample `data_pre` is required")
+        self._data = (data_exp, data_pre)
+
+        self.combinations = self._combinations()
+        if not self.combinations:
+            raise ValueError("No admissible (Z, V) combination")
+        self.fits = {}
+        rows = []
+        for i, (Zs, Vs) in enumerate(self.combinations):
+            if verbose:
+                print(f"[{i + 1}/{len(self.combinations)}] Z={list(Zs)} "
+                      f"V={list(Vs) or 'none'}", flush=True)
+            fit, err = self._screen(Zs, Vs)
+            if keep_fits and fit is not None:
+                self.fits[(Zs, Vs)] = fit
+            rows.append(self._row(Zs, Vs, fit, err))
+        self.table = self._rank(rows)
+        top = self.table.to_polars().row(0, named=True)
+        self.best = dict(Z=list(self._combinations_by_label[top['Z']]),
+                         V=list(self._combinations_by_label[top['V']]))
+        self.fit = None
+        if refit and np.isfinite(top['width']):
+            self.fit = ate(data_exp, data_pre, Y=Y, E=E, P=P,
+                           Z=self.best['Z'], V=self.best['V'] or None,
+                           boot=refit_boot,
+                           seed=int(self.rng.integers(2 ** 31)),
+                           **self.options)
+        elif refit:
+            warnings.warn("No combination produced finite intervals for "
+                          "the targets; nothing to refit", stacklevel=2)
+
+    # -----------------------------------------------------------------
+    def _active_gates(self):
+        g = self.gates
+        on = dict(linearity=g['linearity_alpha'] is not None,
+                  R_pool=g['R_pool'] is not None,
+                  trimmed=g['max_trimmed'] is not None,
+                  support=g['max_dropped'] is not None,
+                  bounds=bool(g['bounds']),
+                  sensitivity=bool(g['rv_positive']),
+                  benchmark=g['min_k'] is not None)
+        return [name for name, _ in _GATE_CODES if on[name]]
+
+    def _combinations(self):
+        o = self.opts
+        Zc, Vc = self.candidates['Z'], self.candidates['V']
+        Vsets = list(_subsets(Vc, 0 if o['include_no_V'] else 1,
+                              o['max_V']))
+        if not Vsets:
+            Vsets = [()]
+        combos = []
+        self._combinations_by_label = {}
+        for Zs in _subsets(Zc, max(o['min_Z'], 1), o['max_Z']):
+            self._combinations_by_label[self._lab(Zs)] = Zs
+            for Vs in Vsets:
+                self._combinations_by_label[self._lab(Vs)] = Vs
+                if set(Zs) & set(Vs):
+                    continue
+                combos.append((Zs, Vs))
+        return combos
+
+    @staticmethod
+    def _lab(names):
+        return '+'.join(names) if names else 'none'
+
+    def _screen(self, Zs, Vs):
+        data_exp, data_pre = self._data
+        nm = self.names
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                fit = ate(data_exp, data_pre, Y=nm['Y'], E=nm['E'],
+                          P=nm['P'], Z=list(Zs), V=list(Vs) or None,
+                          boot=self.opts['boot'],
+                          seed=int(self.rng.integers(2 ** 31)),
+                          **self.options)
+            return fit, None
+        except Exception as e:      # a combination that cannot be fit
+            return None, f"{type(e).__name__}: {e}"
+
+    def _row(self, Zs, Vs, fit, err):
+        g = self.gates
+        row = dict(Z=self._lab(Zs), V=self._lab(Vs),
+                   n_Z=len(Zs), n_V=len(Vs))
+        metrics = ['K', 'M', 'nobs', 'nobs_pre', 'R_pool', 'p_linearity',
+                   'trimmed', 'dropped', 'rows_outside_I',
+                   'RV_tau_E0', 'RV_delta_1', 'RV_Delta_10',
+                   'k_tau_E0', 'k_delta_1']
+        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        gates = self.active_gates
+        if fit is None:
+            row.update({m: np.nan for m in metrics})
+            for p in params:
+                row[p] = row[p + '_se'] = row[p + '_width'] = np.nan
+            row['width'] = np.nan
+            row.update({f'ok_{k}': False for k in gates})
+            row['error'] = err
+            return row
+
+        ci = fit.opts['ci']
+        z = stats.norm.ppf(1 - (1 - ci) / 2)
+        est = {r['parameter']: r for r in
+               fit.estimates.to_polars().iter_rows(named=True)}
+        for p in params:
+            row[p] = est[p]['estimate']
+            row[p + '_se'] = est[p]['se']
+            row[p + '_width'] = 2 * z * est[p]['se']
+        widths = np.array([row[t + '_width'] for t in self.target])
+        row['width'] = (float(widths.sum()) if self.criterion == 'sum'
+                        else float(widths.max()))
+        if not all(np.isfinite(row[t]) for t in self.target):
+            row['width'] = np.nan      # no estimate, whatever the replicates
+
+        d, s = fit.diagnostics, fit.sensitivity.to_polars()
+        rv = {(r['conclusion'], r['scope']): r['RV']
+              for r in s.iter_rows(named=True)}
+        # rows whose target interval is disjoint from the bootstrap
+        # range of the bounds intersection (NaN comparisons are False)
+        by_v = fit.by_v.to_polars()
+        c = pl.col
+        outside = by_v.filter(c('retained') & (
+            (c('tau_E0_high') < c('I_tau_lo_low'))
+            | (c('tau_E0_low') > c('I_tau_hi_high'))
+            | (c('delta_1_high') < c('I_delta_lo_low'))
+            | (c('delta_1_low') > c('I_delta_hi_high')))).height
+        kk = fit.benchmark.get('k', {})
+        row.update({
+            'K': fit.K, 'M': fit.M, 'nobs': fit.nobs, 'nobs_pre': fit.nobs_pre,
+            'R_pool': fit.info['R_pool'],
+            'p_linearity': d['linearity']['p_global'],
+            'trimmed': round(max(d['leverage']['trimmed_share_tau_E0'],
+                                 d['leverage']['trimmed_share_delta_1'],
+                                 0.0), 10),
+            'dropped': d['support']['dropped_share'],
+            'rows_outside_I': outside,
+            'RV_tau_E0': rv[('tau_E0', 'agg')],
+            'RV_delta_1': rv[('delta_1', 'agg')],
+            'RV_Delta_10': rv[('Delta_10', 'agg')],
+            'k_tau_E0': float(kk.get('tau_E0', np.nan)),
+            'k_delta_1': float(kk.get('delta_1', np.nan)),
+        })
+
+        def ge(x, thr):          # nan (not computable) does not fail
+            return bool(not np.isfinite(x) or x >= thr)
+
+        def le(x, thr):
+            return bool(not np.isfinite(x) or x <= thr)
+
+        ktargets = [t for t in self.target if t != 'Delta_10']
+        checks = dict(
+            linearity=lambda: ge(row['p_linearity'], g['linearity_alpha']),
+            R_pool=lambda: ge(row['R_pool'], g['R_pool']),
+            trimmed=lambda: le(row['trimmed'], g['max_trimmed']),
+            support=lambda: le(row['dropped'], g['max_dropped']),
+            bounds=lambda: outside == 0,
+            sensitivity=lambda: all(np.isfinite(row[f'RV_{t}'])
+                                    and row[f'RV_{t}'] > 0
+                                    for t in self.target),
+            benchmark=lambda: all(ge(row[f'k_{t}'], g['min_k'])
+                                  for t in ktargets))
+        finite = np.isfinite(row['width'])
+        for k in gates:      # no estimate: every gate fails
+            row[f'ok_{k}'] = bool(finite and checks[k]())
+        row['error'] = None
+        return row
+
+    def _rank(self, rows):
+        gates = [f'ok_{name}' for name in self.active_gates]
+        for r in rows:
+            r['n_pass'] = int(sum(r[k] for k in gates))
+            r['pass_all'] = bool(r['n_pass'] == len(gates))
+        order = sorted(
+            range(len(rows)),
+            key=lambda i: (not rows[i]['pass_all'], -rows[i]['n_pass'],
+                           rows[i]['width'] if np.isfinite(rows[i]['width'])
+                           else np.inf))
+        rows = [rows[i] for i in order]
+        for rk, r in enumerate(rows, 1):
+            r['rank'] = rk
+        first = ['rank', 'Z', 'V', 'pass_all', 'n_pass', 'width']
+        df = pl.DataFrame(rows, infer_schema_length=None)
+        df = df.select(first + [c for c in df.columns if c not in first])
+        return tp.tibble(df)
+
+    # -----------------------------------------------------------------
+    def summary(self, n=10):
+        '''
+        Print the ranked combinations.
+
+        n  number of rows to print (None for all). The `gates` column
+           lists the codes of the active gates passed: L linearity, R
+           pooled reliability, T trimmed share, S support, B bounds, V
+           robustness values > 0, K benchmark ratio.
+        '''
+        df = self.table.to_polars()
+        rows = df.iter_rows(named=True)
+        tot = df.height
+        shown = list(rows)[:tot if n is None else n]
+        active = [(n, c) for n, c in _GATE_CODES if n in self.active_gates]
+        codes = ''.join(c for _, c in active)
+        legend = dict(L='linearity', R='pooled reliability',
+                      T='trimmed share', S='support', B='bounds',
+                      V='RV > 0', K='benchmark k')
+        rule = '-' * 100
+        s = ['=' * 100,
+             f"Selection of Z and V: {tot} combinations "
+             f"({len(self.combinations)} tried); criterion: {self.criterion} "
+             f"of {int(self.options.get('ci', .95) * 100)}% CI widths of "
+             f"{', '.join(self.target)}",
+             f"candidates Z = {self.candidates['Z']}; "
+             f"V = {self.candidates['V'] or 'none'}; screening bootstrap "
+             f"{self.opts['boot']}",
+             f"best: Z = {self.best['Z']}, V = {self.best['V'] or 'none'}",
+             '',
+             f"{'rank':>4} {'Z':<24} {'V':<24} {'width':>7} "
+             f"{'tau_E0 (se)':>17} {'delta_1 (se)':>17} "
+             f"{'R_pool':>6} {'p_lin':>5} {'RV_t':>6} {'RV_d':>6} gates",
+             rule]
+        for r in shown:
+            passed = ''.join(c for name, c in active if r[f'ok_{name}'])
+            if r['error']:
+                s.append(f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                         f"error: {r['error'][:60]}")
+                continue
+            s.append(
+                f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                f"{r['width']:7.4f} "
+                f"{r['tau_E0']:8.4f} ({r['tau_E0_se']:.4f}) "
+                f"{r['delta_1']:8.4f} ({r['delta_1_se']:.4f}) "
+                f"{r['R_pool']:6.3f} {r['p_linearity']:5.3f} "
+                f"{r['RV_tau_E0']:6.3f} {r['RV_delta_1']:6.3f} "
+                f"{passed:<{len(codes)}}{'  *' if r['pass_all'] else ''}")
+        if tot > len(shown):
+            s.append(f"... {tot - len(shown)} more rows in .table")
+        s.append("gates: " + ", ".join(f"{c} {legend[c]}" for _, c in active)
+                 + "; * all passed")
+        s.append('=' * 100)
         print('\n'.join(s))

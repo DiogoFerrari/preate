@@ -203,6 +203,64 @@ when the pooled reliability (=fit.info['R_pool']=, also in the
 and =V= and is far less noisy per cell, or collect a larger
 pre-exposure sample.
 
+* Choosing =Z= and =V= automatically
+
+=estimate.select= takes candidate lists for =Z= and =V= and searches
+the combination that gives the most precise strata parameters among
+those that pass the diagnostics:
+
+#+begin_src python
+sel = estimate.select(sim.data, Y='Y', E='E', P='P',
+                      Z=['interest', 'education', 'news'],
+                      V=['partisanship', 'ideology', 'gender'],
+                      boot=300, refit_boot=2000, seed=1)
+sel.summary()        # ranked table of the combinations
+sel.best             # {'Z': [...], 'V': [...]}
+sel.fit.summary()    # the best combination refit with refit_boot
+#+end_src
+
+Every pair of a =Z= subset (sizes =min_Z= to =max_Z=, default 1 to 2)
+and a =V= subset (up to =max_V=, default 2, plus the unconditional
+analysis unless =include_no_V=False=) with no variable in both roles is
+fit with a short bootstrap (=boot=, default 300). Extra keyword
+arguments (=model_pre=, =method=, =ci=, ...) are passed to every fit.
+The combinations are ranked
+
+1. by whether they pass all the active gates, then by the number of
+   gates passed;
+2. by the width of the confidence intervals of the strata parameters
+   (=target=, default =tau_E0= and =delta_1=; =criterion= ='sum'= or
+   ='max'=), the main criterion. The width used for the ranking is
+   the normal-approximation width from the screening bootstrap SE,
+   which is stable with few replications.
+
+The default gates (=SELECT_GATES=, overridden with =gates={...}=) are
+the linearity test (=p >= .05=), the pooled reliability of =pi_hat=
+(=>= .7=, below which the intervals may undercover and widths are not
+comparable), the weight share trimmed for lack of leverage (=<= .2=),
+the share of experimental units in dropped cells (=<= .2=), and the
+sharp-bounds falsification: a row fails when the interval of
+=tau_E0(v)= or =delta_1(v)= is disjoint from the bootstrap range of
+its bounds intersection. The point intersection is not used because it
+empties by sampling noise alone when a row has many cells, which
+would penalise exactly the =Z= sets that buy precision. A gate whose
+metric cannot be computed does not fail; a combination without a
+finite estimate fails every gate.
+
+The robustness values and the benchmark ratios =k= are reported for
+every combination. They are not gates by default: the noise-corrected
+RV clips to 0 by chance when separability holds, and its lower
+interval endpoint is 0 at moderate sample sizes. Set
+=gates=dict(rv_positive=True)= or =gates=dict(min_k=1)= to require
+them.
+
+=sel.table= holds every combination with its estimates, SEs, widths,
+gate metrics and flags, rank, and the error message of combinations
+that could not be fit; =sel.fits= keeps the screening fits. Note that
+choosing the specification by interval width is a form of selection:
+the refit intervals are conditional on the chosen =Z= and =V=, as any
+specification chosen from the data.
+
 * Simulation
 
 =simulate.data= generates the two samples from one population with
