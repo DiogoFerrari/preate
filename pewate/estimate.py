@@ -429,6 +429,12 @@ class ate():
         if self.opts['model_pre'] != 'saturated':
             self._Xpre = self._additive_design(self._cell_p)
             self._Xcell = self._additive_design(np.arange(C))
+            # a cell's pi is identified only if its design row lies in
+            # the row space of the pre-exposure design (e.g. not when
+            # its Z or V level is absent from the pre-exposure sample)
+            X, Xc = self._Xpre, self._Xcell
+            resid = Xc - Xc @ np.linalg.pinv(X) @ X
+            self._pi_ident = np.max(np.abs(resid), axis=1) < 1e-8
 
         # raw covariate tables for balance diagnostics
         self._exp_df = exp.with_columns(pl.Series('_E', e))
@@ -483,7 +489,7 @@ class ate():
             # x'Vx >= 0 in exact arithmetic; rounding can leave -1e-19
             # when the design is rank deficient and residuals are ~0
             eta = np.maximum(np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
-            return pi, eta
+            return self._unident_nan(pi, eta)
         # logit by IRLS
         beta = np.zeros(X.shape[1])
         w = None
@@ -502,7 +508,13 @@ class ate():
         pi = 1 / (1 + np.exp(-(Xc @ beta)))
         eta = (pi * (1 - pi)) ** 2 * np.maximum(
             np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
-        return pi, eta
+        return self._unident_nan(pi, eta)
+
+    def _unident_nan(self, pi, eta):
+        '''NaN out cells whose pi is not identified by the model, so
+        they are excluded rather than given a spurious Var of ~0.'''
+        ok = self._pi_ident
+        return np.where(ok, pi, np.nan), np.where(ok, eta, np.nan)
 
     # =================================================================
     # Estimator (one pass over cell moments)
