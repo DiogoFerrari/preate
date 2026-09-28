@@ -84,8 +84,12 @@ Delta_10_unc  -0.0478  (0.0611)  [ -0.1342,   0.0976]
   test, the sharp-bounds intersection, anchor cells and the ATE
   identity check.
 - =sensitivity=True= :: adds the robustness values of the pooled line
-  with their intervals, the critical slopes =B*=, and the benchmark
-  ratio =k= against the strongest measured modifier in =V=.
+  with their raw upper bounds, intervals and critical slopes =B*=; a
+  table with the spread =sigma_V= of the fitted effect modification by
+  every =V= variable and the ratios =k = RV / sigma_V=; and a final
+  table with one =RV= and one =k= per conclusion against the benchmark
+  variable (the strongest modifier, or =benchmark=).
+  =fit.sensitivity.summary()= prints this block alone.
 
 Printing the object itself (=print(fit)=, or evaluating =fit= in a
 REPL) gives the default Python representation, as in statsmodels; the
@@ -124,8 +128,20 @@ All tables are =tidypolars4sci= tibbles.
 - =fit.cells= :: one row per =(z, v)= cell: =pi=, =tau= with their
   SEs, weights, fitted values and residuals, anchor flags and the
   sharp bounds.
-- =fit.sensitivity= :: robustness values (aggregate and worst-case
-  over =V= rows) with intervals and the critical slopes.
+- =fit.sensitivity= :: the sensitivity results. =tidy()= returns a
+  tibble with one row per conclusion: the pooled =RV=, its SE,
+  interval and raw upper bound =RV_raw= (the RV with the sampling
+  noise of =pi_hat= and =tau_hat= left in), =B_critical=, and
+  =sigma_V= and =k = RV / sigma_V= against the benchmark variable;
+  with several =V= variables, one extra column =k_<variable>= per
+  variable. =summary()= prints the block described above. The
+  attributes =robustness= (RVs, aggregate and worst-case over =V=
+  rows, with intervals and critical slopes) and =benchmarks= (one row
+  per =V= variable: =sigma_tau_E0= and =sigma_delta_1=, the spread of
+  the fitted =tau_E0(v)= and =delta_1(v)= across its levels, and
+  =k_tau_E0=, =k_delta_1=, =k_Delta_10=, with =Delta_10= against
+  =sigma_tau_E0=; =benchmark= flags the reference variable) hold the
+  underlying tibbles.
 - =fit.bias_adjusted= :: the aggregate targets as functions of the
   violation slope =B= over a grid, with bootstrap bands.
   =fit.adjust(B)= evaluates the same at arbitrary =B=.
