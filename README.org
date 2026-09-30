@@ -293,3 +293,61 @@ The design and its identification, estimation and sensitivity results
 are documented in the project notes
 (=01-notation-id-est-sensitivity.org=); the module docstring of
 =pewate/estimate.py= maps the notes' steps to the code.
+
+* Sample size and power
+
+=power.calculate= implements the planning sequence of the
+supplementary material (section "Sample Size Calculation"). The
+benchmark is the design in which pre-exposure is observed, where a
+stratum effect of =d= standard deviations needs
+=n_obs = (z_{1-alpha/2} + z_{1-beta})^2 / (d^2 s q (1-q))=
+experimental units, =s= being the stratum share (=1 - pibar= for
+=tau_E0=, =pibar= for =delta_1=) and =q= the share exposed. With
+pre-exposure latent the experimental sample grows by the multiplier
+=kappa = 1 + s' (1 - rho2 R) / (rho2 R)= (=s' = pibar= for =tau_E0=,
+=1 - pibar= for =delta_1=), where =rho2= is the share of the variance
+of pre-exposure explained by =Z= within the =V= cells and =R= the
+reliability of the estimated rates; =n = safety * kappa * n_obs=. The
+pre-exposure sample is sized so that the expected reliability
+=R* = rho2 n_a / (rho2 n_a + (1 - rho2) C)= reaches the target (0.90 by
+default), with =C= the number of =(z, v)= cells.
+
+The calculator solves for whichever quantity is missing:
+
+#+begin_src python
+from pewate import power
+
+# required samples for an effect of 0.3 SD (one row per rho2 and parameter)
+power.calculate(effect=.3, pibar=.5, rho2=[.05, .1, .2], cells=16).summary()
+
+# smallest detectable effect with given samples
+power.calculate(n=4000, n_a=1000, pibar=.5, rho2=.1, cells=16).summary()
+
+# power of a planned design
+power.calculate(n=4000, n_a=1000, effect=.3, pibar=.5, rho2=.1).summary()
+#+end_src
+
+Every numeric input (=n=, =n_a=, =effect=, =pibar=, =rho2=, =cells=,
+=q=, =sigma=, =alpha=, =power=, =R=, =safety=) accepts a single value
+or a list; =.table= has one row per combination and per parameter,
+and =.summary()= prints the varying inputs with the solved
+quantities. Defaults: =q = 0.5=, =alpha = 0.05=, =power = 0.80=,
+=R = 0.90=, =safety = 1.25= (the margin calibrated by simulation at
+that reliability), =sigma = 1= (effects in SD of the outcome; use
+=sqrt(p (1 - p))= for a binary outcome), =pibar = 0.5=, =rho2 = 0.10=
+and =cells = 16=. The last three are placeholders: obtain them from a
+pilot or an earlier pre-exposure survey with the same predictors,
+
+#+begin_src python
+inputs = power.pilot(sim.data['pre'], P='P', Z=['interest', 'education'],
+                     V=['partisanship', 'ideology'])   # pibar, rho2, cells, n_a
+power.calculate(effect=.3, **{k: v for k, v in inputs.items() if k != 'n_a'})
+#+end_src
+
+When =n_a= is given, its expected reliability replaces =R=. A warning
+is issued when that reliability falls below 0.85 (the safety margin
+no longer covers the excess of the simulated multipliers over the
+rule) or below 0.70 (the design should not be fielded). The
+closed-form functions (=n_observed=, =mde_observed=,
+=power_observed=, =kappa=, =expected_reliability=, =n_pre=) are
+exported for use outside the class.
