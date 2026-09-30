@@ -333,7 +333,9 @@ or a list; =.table= has one row per combination and per parameter,
 and =.summary()= prints the varying inputs with the solved
 quantities. Defaults: =q = 0.5=, =alpha = 0.05=, =power = 0.80=,
 =R = 0.90=, =safety = 1.25= (the margin calibrated by simulation at
-that reliability), =sigma = 1= (effects in SD of the outcome; use
+that reliability), =sigma = 0.2= (residual SD of the outcome, so
+that effects are given in outcome units and converted to
+=d = effect / sigma= SD; set =sigma = 1= for effects in SD units and
 =sqrt(p (1 - p))= for a binary outcome), =pibar = 0.5=, =rho2 = 0.10=
 and =cells = 16=. The last three are placeholders: obtain them from a
 pilot or an earlier pre-exposure survey with the same predictors,

@@ -2,3 +2,4 @@
 
 from . import simulate
 from . import estimate
+from . import power

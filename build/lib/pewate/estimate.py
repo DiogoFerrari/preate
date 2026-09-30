@@ -48,8 +48,10 @@ null that treats pi_hat as estimated; sharp-bounds intersection per v
 cells (pi_hat near 0 or 1).
 
 Sensitivity: critical values of the violation slope B, robustness
-values RV (in outcome units), external benchmark against the strongest
-measured modifier in V, and bias-adjusted estimates over a grid of B.
+values RV (in outcome units) with their raw upper bounds, external
+benchmark k = RV / sigma_V against every measured modifier in V (the
+strongest, or `benchmark`, is the reference), and bias-adjusted
+estimates over a grid of B.
 
 Selection of Z and V (`select`): given candidate lists, every
 admissible (Z subset, V subset) pair is fit with a short bootstrap and
@@ -88,6 +90,8 @@ Example
 >>> fit.by_v             # per-V-cell lines, leverage, sensitivity
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
 >>> fit.compare(sim)     # error and coverage against the simulated truth
+>>> fit.sensitivity.tidy()     # pooled RV, raw bound, B*, sigma_V, k
+>>> fit.sensitivity.summary()  # + RVs with CIs, k for every V variable
 >>> fit.summary()          # add diagnostics=True, sensitivity=True
 >>> sel = estimate.select(sim.data, Y='Y', E='E', P='P',
 ...                       Z=['interest', 'education'],
@@ -429,6 +433,12 @@ class ate():
         if self.opts['model_pre'] != 'saturated':
             self._Xpre = self._additive_design(self._cell_p)
             self._Xcell = self._additive_design(np.arange(C))
+            # a cell's pi is identified only if its design row lies in
+            # the row space of the pre-exposure design (e.g. not when
+            # its Z or V level is absent from the pre-exposure sample)
+            X, Xc = self._Xpre, self._Xcell
+            resid = Xc - Xc @ np.linalg.pinv(X) @ X
+            self._pi_ident = np.max(np.abs(resid), axis=1) < 1e-8
 
         # raw covariate tables for balance diagnostics
         self._exp_df = exp.with_columns(pl.Series('_E', e))
@@ -480,8 +490,10 @@ class ate():
             XtX_inv = np.linalg.pinv(X.T @ X)
             V = XtX_inv @ (X.T * r ** 2) @ X @ XtX_inv
             pi = np.clip(Xc @ beta, 0, 1)
-            eta = np.einsum('ij,jk,ik->i', Xc, V, Xc)
-            return pi, eta
+            # x'Vx >= 0 in exact arithmetic; rounding can leave -1e-19
+            # when the design is rank deficient and residuals are ~0
+            eta = np.maximum(np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
+            return self._unident_nan(pi, eta)
         # logit by IRLS
         beta = np.zeros(X.shape[1])
         w = None
@@ -498,8 +510,15 @@ class ate():
                 break
         V = np.linalg.pinv((X * w[:, None]).T @ X)
         pi = 1 / (1 + np.exp(-(Xc @ beta)))
-        eta = (pi * (1 - pi)) ** 2 * np.einsum('ij,jk,ik->i', Xc, V, Xc)
-        return pi, eta
+        eta = (pi * (1 - pi)) ** 2 * np.maximum(
+            np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
+        return self._unident_nan(pi, eta)
+
+    def _unident_nan(self, pi, eta):
+        '''NaN out cells whose pi is not identified by the model, so
+        they are excluded rather than given a spurious Var of ~0.'''
+        ok = self._pi_ident
+        return np.where(ok, pi, np.nan), np.where(ok, eta, np.nan)
 
     # =================================================================
     # Estimator (one pass over cell moments)
@@ -1167,33 +1186,73 @@ class ate():
     def _sensitivity(self, B_grid):
         pt = self._point
         # robustness values with CIs
-        rows = []
-        for k in ('tau_E0', 'delta_1', 'Delta_10'):
+        conclusions = ('tau_E0', 'delta_1', 'Delta_10')
+        rows, agg = [], {}
+        for k in conclusions:
             for scope in ('agg', 'worst'):
                 key = f'RV_{k}_{scope}'
                 se, lo, hi = self._ci(key)
-                rows.append(dict(conclusion=k, scope=scope, RV=float(pt[key]),
-                                 RV_se=float(se[0]), RV_low=float(lo[0]),
-                                 RV_high=float(hi[0]),
-                                 B_critical=float(pt[f'B_{k}_agg'])))
-        self.sensitivity = tp.tibble(pl.DataFrame(rows))
-        # benchmark against V modifiers
-        bench = {}
+                r = dict(conclusion=k, scope=scope, RV=float(pt[key]),
+                         RV_raw=float(np.sqrt(max(pt[f'{key}_sq_plug'], 0))),
+                         RV_se=float(se[0]), RV_low=float(lo[0]),
+                         RV_high=float(hi[0]),
+                         B_critical=float(pt[f'B_{k}_agg']))
+                rows.append(r)
+                if scope == 'agg':
+                    agg[k] = r
+        robustness = tp.tibble(pl.DataFrame(rows))
+
+        # benchmark against V modifiers: the spread of the fitted
+        # effect modification by each V variable, and k = RV / sigma_V
+        # (tau_E0 and Delta_10 against the spread of tau_E0(v), delta_1
+        # against the spread of delta_1(v))
+        bench, brows = {}, []
         for var in self.names['V']:
-            bench[var] = dict(sigma_tau_E0=self._benchmark_sigma(var, 'tau_E0_v'),
-                              sigma_delta_1=self._benchmark_sigma(var, 'delta_1_v'))
+            s_t = self._benchmark_sigma(var, 'tau_E0_v')
+            s_d = self._benchmark_sigma(var, 'delta_1_v')
+            bench[var] = dict(sigma_tau_E0=s_t, sigma_delta_1=s_d)
+            brows.append(dict(variable=var, sigma_tau_E0=s_t, sigma_delta_1=s_d,
+                              k_tau_E0=_safe_div(agg['tau_E0']['RV'], s_t),
+                              k_delta_1=_safe_div(agg['delta_1']['RV'], s_d),
+                              k_Delta_10=_safe_div(agg['Delta_10']['RV'], s_t)))
         chosen = self.opts['benchmark']
         if chosen is None and bench:
             chosen = max(bench, key=lambda v: np.nan_to_num(
                 bench[v]['sigma_tau_E0'], nan=-1))
         self.benchmark = dict(variable=chosen, sigmas=bench)
+        kv = {r['variable']: r for r in brows}
         if chosen is not None:
-            s_t = bench[chosen]['sigma_tau_E0']
-            s_d = bench[chosen]['sigma_delta_1']
-            self.benchmark['k'] = dict(
-                tau_E0=_safe_div(pt['RV_tau_E0_agg'], s_t),
-                delta_1=_safe_div(pt['RV_delta_1_agg'], s_d),
-                Delta_10=_safe_div(pt['RV_Delta_10_agg'], s_t))
+            self.benchmark['k'] = {k: float(kv[chosen][f'k_{k}'])
+                                   for k in conclusions}
+        for r in brows:
+            r['benchmark'] = r['variable'] == chosen
+        benchmarks = tp.tibble(pl.DataFrame(
+            brows, schema=dict(variable=pl.Utf8, sigma_tau_E0=pl.Float64,
+                               sigma_delta_1=pl.Float64, k_tau_E0=pl.Float64,
+                               k_delta_1=pl.Float64, k_Delta_10=pl.Float64,
+                               benchmark=pl.Boolean)))
+
+        # final table: one row per conclusion with the pooled RV, its
+        # raw upper bound, the critical slope and k against the chosen
+        # benchmark (plus one k column per V variable when there are
+        # several)
+        frows = []
+        for k in conclusions:
+            r = agg[k]
+            sig = 'sigma_delta_1' if k == 'delta_1' else 'sigma_tau_E0'
+            d = dict(conclusion=k, RV=r['RV'], RV_se=r['RV_se'],
+                     RV_low=r['RV_low'], RV_high=r['RV_high'],
+                     RV_raw=r['RV_raw'], B_critical=r['B_critical'],
+                     benchmark=chosen,
+                     sigma_V=float(bench[chosen][sig]) if chosen else np.nan,
+                     k=float(kv[chosen][f'k_{k}']) if chosen else np.nan)
+            if len(brows) > 1:
+                for var in self.names['V']:
+                    d[f'k_{var}'] = float(kv[var][f'k_{k}'])
+            frows.append(d)
+        table = tp.tibble(pl.DataFrame(frows).with_columns(
+            pl.col('benchmark').cast(pl.Utf8)))
+        self.sensitivity = sensitivity(table, robustness, benchmarks, chosen)
         self.info = dict(
             R_pool=float(pt['R_pool']),
             sigma_pi_pool=float(pt['sigma_pi_pool']),
@@ -1301,8 +1360,8 @@ class ate():
 
         diagnostics  also print the diagnostics block (balance,
                      support, leverage, linearity, bounds, anchors).
-        sensitivity  also print the robustness values of the pooled
-                     line and the V benchmark.
+        sensitivity  also print the sensitivity block
+                     (fit.sensitivity.summary()).
         '''
         o = self.opts
         rule = '-' * 62
@@ -1361,20 +1420,96 @@ class ate():
             ]
 
         if sensitivity:
-            rv = self.sensitivity.to_polars().filter(pl.col('scope') == 'agg')
-            s += ['', 'Sensitivity (pooled line; worst-case rows in .sensitivity)',
-                  rule]
-            for r in rv.iter_rows(named=True):
-                s.append(f"RV_{r['conclusion']:9s} {r['RV']:8.4f}  "
-                         f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]   "
-                         f"B* = {r['B_critical']:.4f}")
-            k = self.benchmark.get('k', {})
-            s.append(f"k = RV/sigma_{self.benchmark['variable']}: "
-                     + ", ".join(f"{a}={float(b):.2f}" for a, b in k.items())
-                     if k else "no V benchmark")
+            s += ['', *self.sensitivity._lines(rule)]
 
         s.append('=' * 62)
         print('\n'.join(s))
+
+
+class sensitivity():
+    '''
+    Sensitivity results of an `ate` fit (`fit.sensitivity`).
+
+    tidy()       tibble with one row per conclusion (tau_E0 = 0,
+                 delta_1 = 0, Delta_10 = 0): the pooled robustness
+                 value RV, its SE, interval and raw upper bound RV_raw
+                 (with the sampling noise of pi_hat and tau_hat left
+                 in), the critical slope B_critical, and sigma_V and
+                 k = RV / sigma_V against the benchmark variable; with
+                 several V variables, one column k_<variable> each.
+    summary()    print the robustness values, the benchmark table
+                 (sigma_V and k for every V variable) and the table
+                 above.
+    robustness   tibble of the RVs, aggregate and worst-case over the
+                 V rows.
+    benchmarks   tibble with one row per V variable: the spread of
+                 the fitted tau_E0(v) and delta_1(v) across its levels
+                 and the k of every conclusion; `benchmark` flags the
+                 reference variable (the strongest modifier of
+                 tau_E0(v), or the `benchmark` option of `ate`).
+    benchmark    name of the reference variable (None without V).
+    '''
+
+    def __init__(self, table, robustness, benchmarks, benchmark):
+        self.table = table
+        self.robustness = robustness
+        self.benchmarks = benchmarks
+        self.benchmark = benchmark
+
+    def tidy(self):
+        '''One row per conclusion: pooled RV, interval, raw upper
+        bound, critical slope, sigma_V and k (see the class doc).'''
+        return self.table
+
+    def summary(self):
+        '''Print the robustness values, the per-V benchmark table and
+        the final table.'''
+        rule = '-' * 62
+        print('\n'.join(['=' * 62, *self._lines(rule), '=' * 62]))
+
+    def _lines(self, rule):
+        conc = {'tau_E0': 'tau_E0 = 0', 'delta_1': 'delta_1 = 0',
+                'Delta_10': 'Delta_10 = 0'}
+        s = ['Sensitivity: robustness values of the pooled line',
+             rule,
+             'conclusion        RV    (raw)      CI               B*',
+             rule]
+        for r in self.table.to_polars().iter_rows(named=True):
+            s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
+                     f"({r['RV_raw']:.4f})  [{r['RV_low']:.4f}, "
+                     f"{r['RV_high']:.4f}]   {r['B_critical']:8.4f}")
+        s += ['(raw = with the sampling noise of pi_hat and tau_hat, an',
+              ' upper bound; worst-case V rows in .robustness)']
+        bench = self.benchmarks.to_polars()
+        if bench.height == 0:
+            s += ['', 'Benchmark: no V variables']
+            return s
+        chosen = self.benchmark
+        w = max(8, max(len(v) for v in bench['variable']))
+        head = (f"{'V':{w}s}  sigma_tau_E0  sigma_delta_1   k_tau_E0  "
+                "k_delta_1  k_Delta_10")
+        wide = '-' * max(len(rule), len(head))
+        s += ['', 'Benchmark: spread of the fitted effect modification by V, '
+              'sigma_V,',
+              'and k = RV / sigma_V (tau_E0 and Delta_10 against the spread '
+              'of tau_E0(v),',
+              'delta_1 against the spread of delta_1(v))',
+              wide, head, wide]
+        for r in bench.iter_rows(named=True):
+            s.append(f"{r['variable']:{w}s}  {r['sigma_tau_E0']:12.4f}  "
+                     f"{r['sigma_delta_1']:13.4f}   {r['k_tau_E0']:8.2f}  "
+                     f"{r['k_delta_1']:9.2f}  {r['k_Delta_10']:10.2f}"
+                     + ('  *' if r['benchmark'] else ''))
+        s.append(f"(* = benchmark used in .tidy(): {chosen})")
+        s += ['', 'Sensitivity table (pooled RV and k against the benchmark)',
+              rule,
+              'conclusion        RV    (raw)      sigma_V      k',
+              rule]
+        for r in self.table.to_polars().iter_rows(named=True):
+            s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
+                     f"({r['RV_raw']:.4f})  {r['sigma_V']:8.4f}  "
+                     f"{r['k']:6.2f}")
+        return s
 
 
 # ---------------------------------------------------------------------
@@ -1434,7 +1569,8 @@ class select():
         criterion  'sum' (default) or 'max' of the target widths. The
                  width is the normal-approximation width 2 z se from
                  the screening bootstrap, which is stable with few
-                 replications; the refit uses your ci_method.
+
+         replications; the refit uses your ci_method.
         boot     screening bootstrap replications per combination
                  (default 300; the linearity test uses the same).
         refit_boot, refit  replications of the final fit of the best
@@ -1633,7 +1769,7 @@ class select():
         if not all(np.isfinite(row[t]) for t in self.target):
             row['width'] = np.nan      # no estimate, whatever the replicates
 
-        d, s = fit.diagnostics, fit.sensitivity.to_polars()
+        d, s = fit.diagnostics, fit.sensitivity.robustness.to_polars()
         rv = {(r['conclusion'], r['scope']): r['RV']
               for r in s.iter_rows(named=True)}
         # rows whose target interval is disjoint from the bootstrap
