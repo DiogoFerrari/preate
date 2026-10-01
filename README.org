@@ -451,8 +451,8 @@ could not be fit; =Z= and =V= are list columns of variable names
 combination and parameter; =sel.plot()= draws the interval widths of
 the top combinations and =sel.plot_estimates(min_pass=5)= the
 estimates and intervals of the ATE, =tau_E0= and =delta_1= for the
-combinations passing at least =min_pass= gates (=ate=False= drops the
-ATE panel); =sel.fits= keeps the
+combinations passing at least =min_pass= gates, overlaid in one plot
+or one panel each with =panels=True= (=ate=False= drops the ATE); =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
