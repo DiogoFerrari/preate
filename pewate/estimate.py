@@ -2485,7 +2485,7 @@ class select():
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
                        parameters=('tau_E0', 'delta_1'), population=True,
-                       panels=True, axes=None):
+                       ci=True, panels=True, axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
         across combinations.
@@ -2512,6 +2512,8 @@ class select():
                     of each stratum parameter in `parameters` (tau_E
                     for tau_E0, delta for delta_1, Delta for Delta_10;
                     default True).
+        ci          draw the confidence intervals (default True);
+                    False shows the point estimates only.
         panels      True (default): one panel per parameter, side by
                     side, sharing the y axis; False: one plot with
                     the parameters overlaid.
@@ -2545,7 +2547,8 @@ class select():
         rows = list(df.iter_rows(named=True))
         y = np.arange(len(rows))[::-1]
         ng = len(self.active_gates)
-        ci = int(self.options.get('ci', .95) * 100)
+        level = int(self.options.get('ci', .95) * 100)
+        xlabel = f"estimate and {level}% CI" if ci else "estimate"
         markers = ['o', 's', 'D', '^', 'v']
         labels = [f"{self._lab(r['Z'])} | {self._lab(r['V'])}" for r in rows]
         title = (f"Estimates by (Z, V); combinations passing >= {min_pass} "
@@ -2554,7 +2557,7 @@ class select():
         def draw(ax, k, yk, color, marker, label=None):
             for yi, r in zip(yk, rows):
                 lo, hi = r[k + '_low'], r[k + '_high']
-                if np.isfinite(lo) and np.isfinite(hi):
+                if ci and np.isfinite(lo) and np.isfinite(hi):
                     ax.plot([lo, hi], [yi, yi], color=color, linewidth=1.2,
                             zorder=2)
                 ax.plot(r[k], yi, marker=marker, markersize=5, zorder=3,
@@ -2586,7 +2589,7 @@ class select():
             ax.set_yticks(y)
             ax.set_yticklabels(labels, fontsize=8)
             ax.set_ylim(-1, len(rows))
-            ax.set_xlabel(f"estimate and {ci}% CI")
+            ax.set_xlabel(xlabel)
             ax.grid(axis='x', linewidth=.3)
             ax.legend(fontsize=9, loc='best')
             annotate(ax)
@@ -2605,7 +2608,7 @@ class select():
             draw(ax, k, y, 'C0', 'o')
             ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
             ax.set_title(PARAMETER_TEX.get(k, k), fontsize=11)
-            ax.set_xlabel(f"estimate and {ci}% CI")
+            ax.set_xlabel(xlabel)
             ax.grid(axis='x', linewidth=.3)
         axes[0].set_yticks(y)
         axes[0].set_yticklabels(labels, fontsize=8)

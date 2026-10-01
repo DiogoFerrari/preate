@@ -457,7 +457,8 @@ estimates and intervals of the ATE, the strata parameters =tau_E0=
 and =delta_1= and their population counterparts =tau_E= and =delta=
 for the combinations passing at least =min_pass= gates, one panel
 each or overlaid in one plot with =panels=False= (=ate=False= drops
-the ATE, =population=False= the population parameters); =sel.fits= keeps the
+the ATE, =population=False= the population parameters, =ci=False= the
+intervals); =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
