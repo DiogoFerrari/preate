@@ -47,6 +47,29 @@ null that treats pi_hat as estimated; sharp-bounds intersection per v
 (falsification of separability with two or more Z levels); anchor
 cells (pi_hat near 0 or 1).
 
+Population parameters: tau_E = E[tau_E(X)] and delta = E[delta(X)]
+over the whole population, with Delta = delta - tau_E. Under
+pre-exposure mean independence tau_E(v) = tau_E0(v) and delta(v) =
+delta_1(v), so they are the same per-v lines averaged with the
+experimental weights p(v) instead of the stratum weights (the
+leverage-trimmed share under p(v) is reported with the other two).
+They differ from the stratum parameters when pi(v) varies across v.
+
+Bounds (`bounds`, and the bound_* columns of `estimates`): the sharp
+bounds of each cell (transport only: no separability, no relevance)
+are pooled into bounds on the aggregate parameters. For the stratum
+parameters tau_E0 = E[tau_E0(X) | P = 0] and delta_1 = E[delta_1(X) |
+P = 1] the weights are those of the strata, p(z, v)(1 - pi(z, v)) and
+p(z, v) pi(z, v); Delta_10 is the difference. For the population
+parameters tau_E = E[tau_E(X)] and delta = E[delta(X)], under
+pre-exposure mean independence tau_E(x) = tau_E0(x) and delta(x) =
+delta_1(x) in every cell, so the same cell bounds apply with the
+population weights p(z, v); Delta = delta - tau_E. The two pairs
+coincide when pi(z, v) is constant. Each endpoint carries the basic
+bootstrap interval of the identified set (ci_low, ci_high). The
+bounds are what the data say without separability; the point
+estimates are what separability buys.
+
 Sensitivity: critical values of the violation slope B, robustness
 values RV (in outcome units) with their raw upper bounds, external
 benchmark k = RV / sigma_V against every measured modifier in V (the
@@ -74,6 +97,13 @@ Caveats
   near-degenerate intervals and sampling noise alone empties I(v);
   read the intersection together with the bootstrap intervals of its
   endpoints (by_v: I_*_low / I_*_high) and the anchor-cell table.
+- The pooled sharp bounds are plug-in averages of per-cell trimmed
+  means, which are inward-biased in thin cells (with a binary Y a
+  cell endpoint sits at 0 or 1 and can only move inward); the point
+  bound is therefore too narrow at small cell sizes. The interval of
+  the set (bound_ci_low, bound_ci_high) is the basic bootstrap
+  interval, which reflects the replicates outward and covers the
+  population bound; read the point bound together with it.
 - V must be discrete; coarsen a continuous V before calling. The
   continuous-V parametric specification of the notes is not
   implemented.
@@ -86,13 +116,17 @@ Example
 ...                    Z=['interest', 'education'],
 ...                    V=['partisanship', 'ideology'], boot=1000, seed=1)
 >>> # or, equivalently, estimate.ate(sim.data, ...) with the dict
->>> fit.estimates        # tibble: parameter, estimate, se, low, high
+>>> fit.estimates        # tibble: parameter, estimate, se, low, high,
+...                      # bound_low/high (pooled sharp bounds) + their CI;
+...                      # strata (tau_E0, delta_1) and population (tau_E, delta)
+>>> fit.bounds           # sharp bounds of the stratum and population parameters
 >>> fit.by_v             # per-V-cell lines, leverage, sensitivity
 >>> fit.cells            # the pi_hat(z, v) / tau_hat(z, v) table
 >>> fit.compare(sim)     # error and coverage against the simulated truth
 >>> fit.sensitivity.tidy()     # pooled RV, raw bound, B*, sigma_V, k
 >>> fit.sensitivity.summary()  # + RVs with CIs, k for every V variable
->>> fit.summary()          # add diagnostics=True, sensitivity=True
+>>> fit.summary()          # add diagnostics=True, sensitivity=True; bounds=False
+>>> fit.power_parameters   # n, n_a, pibar, rho2, cells, q, sigma for power.calculate
 >>> sel = estimate.select(sim.data, Y='Y', E='E', P='P',
 ...                       Z=['interest', 'education'],
 ...                       V=['partisanship', 'ideology'], seed=1)
@@ -113,7 +147,23 @@ POSITIVE_LABELS = {'1', 'yes', 'y', 'true', 't', 'favor', 'favour',
                    'preexposed', 'know', 'knows', 'aware', 'high'}
 
 MAIN_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
-                   'tau_E0_unc', 'delta_1_unc', 'Delta_10_unc']
+                   'tau_E', 'delta', 'Delta',
+                   'tau_E0_unc', 'delta_1_unc', 'Delta_10_unc',
+                   'tau_E_unc', 'delta_unc', 'Delta_unc']
+# population parameters (weights p(v); add pre-exposure mean independence)
+POPULATION_PARAMETERS = ['tau_E', 'delta', 'Delta']
+# parameters with a pooled sharp bound in fit.estimates -> key prefix
+BOUNDED_PARAMETERS = {'tau_E0': 'bound_tau_E0', 'delta_1': 'bound_delta_1',
+                      'Delta_10': 'bound_Delta_10',
+                      'tau_E': 'bound_pop_tau_E', 'delta': 'bound_pop_delta',
+                      'Delta': 'bound_pop_Delta'}
+# rows of fit.bounds: (parameter, target, key prefix in _point)
+BOUND_ROWS = [('tau_E0', 'stratum', 'bound_tau_E0'),
+              ('delta_1', 'stratum', 'bound_delta_1'),
+              ('Delta_10', 'stratum', 'bound_Delta_10'),
+              ('tau_E', 'population', 'bound_pop_tau_E'),
+              ('delta', 'population', 'bound_pop_delta'),
+              ('Delta', 'population', 'bound_pop_Delta')]
 
 # pooled reliability of pi_hat below which the saturated pi model warns
 R_POOL_WARN = 0.7
@@ -290,9 +340,10 @@ class ate():
 
         Output
         ------
-        An object with tibbles `estimates`, `by_v`, `cells`,
-        `sensitivity`, `bias_adjusted`, and dicts `diagnostics`,
-        `boot` (replicates), `info`.
+        An object with tibbles `estimates`, `bounds`, `by_v`, `cells`,
+        `sensitivity`, `bias_adjusted`, dicts `diagnostics`, `boot`
+        (replicates), `info`, and the property `power_parameters`
+        (planning inputs of `power.calculate` estimated from the fit).
         '''
         self.rng = np.random.default_rng(seed)
         self.opts = dict(method=method, model_pre=model_pre,
@@ -606,8 +657,10 @@ class ate():
 
         w0_ok = np.where(row_ok, w0, 0.0)
         w1_ok = np.where(row_ok, w1, 0.0)
+        p_ok = np.where(row_ok, p_data, 0.0)      # population weights
         trim0 = 1 - w0_ok.sum()
         trim1 = 1 - w1_ok.sum()
+        trimp = 1 - p_ok.sum()
 
         def agg(vals, wt):
             s = wt.sum()
@@ -630,10 +683,17 @@ class ate():
             'pi_hat': pi_hat, 'ate': ate_hat,
             'tau_E0': agg(ac, w0_ok), 'delta_1': agg(ac + bc, w1_ok),
             'tau_E0_unc': agg(a, w0_ok), 'delta_1_unc': agg(a + b, w1_ok),
-            'trim_tau_E0': trim0, 'trim_delta_1': trim1,
+            # population parameters: the same lines with weights p(v)
+            # (tau_E(v) = tau_E0(v), delta(v) = delta_1(v) under
+            # pre-exposure mean independence)
+            'tau_E': agg(ac, p_ok), 'delta': agg(ac + bc, p_ok),
+            'tau_E_unc': agg(a, p_ok), 'delta_unc': agg(a + b, p_ok),
+            'trim_tau_E0': trim0, 'trim_delta_1': trim1, 'trim_pop': trimp,
         }
         out['Delta_10'] = out['delta_1'] - out['tau_E0']
         out['Delta_10_unc'] = out['delta_1_unc'] - out['tau_E0_unc']
+        out['Delta'] = out['delta'] - out['tau_E']
+        out['Delta_unc'] = out['delta_unc'] - out['tau_E_unc']
 
         # analytical (delta-method) variances per v, eq. est-gradients
         c = np.where(use, _safe_div(w * dpi, Spp[vid]), 0.0)
@@ -805,6 +865,42 @@ class ate():
             return L, H
         out['I_tau_lo'], out['I_tau_hi'] = intersect(tau_lo, tau_hi)
         out['I_delta_lo'], out['I_delta_hi'] = intersect(del_lo, del_hi)
+
+        # pooled sharp bounds on the stratum parameters, without
+        # separability: tau_E0 = E[tau_E0(Z, V) | P = 0] averages the
+        # cell bounds with weights p(z, v)(1 - pi(z, v)), delta_1 with
+        # p(z, v) pi(z, v), over the used cells with finite bounds (no
+        # leverage is needed, so no row is trimmed)
+        ncell = (out['n0'] + out['n1']).astype(float)
+        fin_t = use & np.isfinite(tau_lo) & np.isfinite(tau_hi)
+        fin_d = use & np.isfinite(del_lo) & np.isfinite(del_hi)
+
+        def pool(lo, hi, wt):
+            s = wt.sum()
+            if s <= 0:
+                return np.nan, np.nan
+            return (np.sum(wt * np.nan_to_num(lo)) / s,
+                    np.sum(wt * np.nan_to_num(hi)) / s)
+        w0c = np.where(fin_t, ncell * (1 - pi_u), 0.0)
+        w1c = np.where(fin_d, ncell * pi_u, 0.0)
+        t_lo, t_hi = pool(tau_lo, tau_hi, w0c)
+        d_lo, d_hi = pool(del_lo, del_hi, w1c)
+        out['bound_tau_E0_lo'], out['bound_tau_E0_hi'] = t_lo, t_hi
+        out['bound_delta_1_lo'], out['bound_delta_1_hi'] = d_lo, d_hi
+        out['bound_Delta_10_lo'] = d_lo - t_hi
+        out['bound_Delta_10_hi'] = d_hi - t_lo
+        out['bound_share'] = _safe_div(ncell[fin_t | fin_d].sum(), ncell.sum())
+
+        # population parameters tau_E, delta and Delta = delta - tau_E:
+        # under pre-exposure mean independence tau_E(x) = tau_E0(x) and
+        # delta(x) = delta_1(x) in every cell, so the same cell bounds
+        # apply, averaged with the population weights p(z, v)
+        pt_lo, pt_hi = pool(tau_lo, tau_hi, np.where(fin_t, ncell, 0.0))
+        pd_lo, pd_hi = pool(del_lo, del_hi, np.where(fin_d, ncell, 0.0))
+        out['bound_pop_tau_E_lo'], out['bound_pop_tau_E_hi'] = pt_lo, pt_hi
+        out['bound_pop_delta_lo'], out['bound_pop_delta_hi'] = pd_lo, pd_hi
+        out['bound_pop_Delta_lo'] = pd_lo - pt_hi
+        out['bound_pop_Delta_hi'] = pd_hi - pt_lo
         out['I_tau_empty'] = out['I_tau_lo'] > out['I_tau_hi']
         out['I_delta_empty'] = out['I_delta_lo'] > out['I_delta_hi']
         out['tau_E0_v_in_I'] = ((out['tau_E0_v'] >= out['I_tau_lo'])
@@ -916,6 +1012,39 @@ class ate():
             hi = np.nanpercentile(arr, 100 * (1 - alpha / 2), axis=0)
         return se, lo, hi
 
+    def _bound_ci(self, pre):
+        '''
+        Outer bootstrap interval of the pooled sharp bound stored under
+        the keys pre + '_lo' and pre + '_hi': the lower confidence
+        limit of the low endpoint and the upper limit of the high one.
+
+        Sample trimmed means are inward-biased in thin cells (the
+        lowest fraction of a small cell is less extreme than the
+        population tail; with a binary Y the endpoint sits at 0 or 1
+        and can only move inward), so the bootstrap replicates lie
+        inside the sample bound as the sample bound lies inside the
+        population bound. The basic (pivotal) interval, 2 est - q(rep),
+        reflects the replicates outward and is used for the
+        'percentile' and 'bc' methods; 'normal' uses est -/+ z se. The
+        result is never narrower than the point bound.
+        '''
+        lo_key, hi_key = pre + '_lo', pre + '_hi'
+        lo, hi = float(self._point[lo_key]), float(self._point[hi_key])
+        if lo_key not in self.boot or hi_key not in self.boot:
+            return np.nan, np.nan
+        alpha = 1 - self.opts['ci']
+        rl, rh = self.boot[lo_key], self.boot[hi_key]
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            if self.opts['ci_method'] == 'normal':
+                z = stats.norm.ppf(1 - alpha / 2)
+                cl = lo - z * np.nanstd(rl, ddof=1)
+                ch = hi + z * np.nanstd(rh, ddof=1)
+            else:
+                cl = 2 * lo - np.nanpercentile(rl, 100 * (1 - alpha / 2))
+                ch = 2 * hi - np.nanpercentile(rh, 100 * alpha / 2)
+        return float(min(cl, lo)), float(max(ch, hi))
+
     # =================================================================
     # Linearity (falsification) test
     # =================================================================
@@ -986,10 +1115,35 @@ class ate():
         for k in MAIN_PARAMETERS:
             key = 'pi_hat' if k == 'pi' else k
             se, lo, hi = self._ci(key)
-            rows.append(dict(parameter=k, estimate=float(pt[key]),
-                             se=float(se[0]), low=float(lo[0]),
-                             high=float(hi[0])))
+            row = dict(parameter=k, estimate=float(pt[key]),
+                       se=float(se[0]), low=float(lo[0]),
+                       high=float(hi[0]),
+                       bound_low=np.nan, bound_high=np.nan,
+                       bound_ci_low=np.nan, bound_ci_high=np.nan)
+            # pooled sharp bounds (no separability) on the strata
+            # parameters, with the outer bootstrap interval of the
+            # identified set [low endpoint's lower CI, high's upper CI]
+            pre = BOUNDED_PARAMETERS.get(k)
+            if pre is not None and pre + '_lo' in pt:
+                blo, bhi = self._bound_ci(pre)
+                row.update(bound_low=float(pt[pre + '_lo']),
+                           bound_high=float(pt[pre + '_hi']),
+                           bound_ci_low=blo, bound_ci_high=bhi)
+            rows.append(row)
         self.estimates = tp.tibble(pl.DataFrame(rows))
+
+        # ---- sharp bounds of the stratum and population parameters
+        rows = []
+        for k, target, pre in BOUND_ROWS:
+            if pre + '_lo' not in pt:
+                continue
+            blo, bhi = self._bound_ci(pre)
+            rows.append(dict(parameter=k, target=target,
+                             low=float(pt[pre + '_lo']),
+                             high=float(pt[pre + '_hi']),
+                             ci_low=blo, ci_high=bhi,
+                             share=float(pt['bound_share'])))
+        self.bounds = tp.tibble(pl.DataFrame(rows)) if rows else None
 
         # ---- per v
         nmV = self.names['V']
@@ -1122,6 +1276,7 @@ class ate():
             rows=int(self.M), rows_retained=int(pt['row_ok'].sum()),
             trimmed_share_tau_E0=float(pt['trim_tau_E0']),
             trimmed_share_delta_1=float(pt['trim_delta_1']),
+            trimmed_share_pop=float(pt['trim_pop']),
             R_min=float(np.nanmin(np.where(pt['row_data'], pt['R'], np.nan)))
             if pt['row_data'].any() else np.nan,
             R_pool=float(pt['R_pool']))
@@ -1332,8 +1487,102 @@ class ate():
         pt = self._point
         return int(np.sum(pt['n_a'][pt['use']]))
 
+    @property
+    def power_parameters(self):
+        '''
+        Planning inputs of `power.calculate` estimated from the fit,
+        as a dict ready to be unpacked into the calculator:
+
+          n      experimental observations in the used cells (nobs).
+          n_a    pre-exposure observations used by the pi model
+                 (nobs_pre).
+          pibar  share pre-exposed, the estimate of pi.
+          rho2   share of the variance of pre-exposure explained by Z
+                 within the V cells: the spread of pi_hat(z, v) across
+                 z within v, net of its sampling noise, relative to
+                 pibar(v) (1 - pibar(v)), pooled over v; cells are
+                 weighted by their experimental shares, as in the line
+                 of Step E3. NaN when the predictors explain no
+                 variance net of noise (`power.calculate` then rejects
+                 it).
+          cells  number of (z, v) cells used.
+          q      share exposed in the used cells.
+          sigma  residual SD of the outcome: the SD of Y pooled within
+                 (z, v, E) cells.
+
+        `power.calculate(**fit.power_parameters)` gives the smallest
+        effect the fielded design detects and, with `effect=`, its
+        power; drop `n` and `n_a` to size a new study with the same
+        predictors.
+        '''
+        pt = self._point
+        use, vid, M = pt['use'], self.cell_v, self.M
+        n0, n1 = pt['n0'], pt['n1']
+        ncell = np.where(use, n0 + n1, 0.0)
+        n_v = np.bincount(vid, ncell, minlength=M)
+        w = _safe_div(ncell, n_v[vid])          # p_hat(z|v) over used cells
+        pi = np.where(use, pt['pi'], 0.0)
+        eta = np.where(use, pt['eta'], 0.0)
+        pibar_v = np.bincount(vid, w * pi, minlength=M)
+        dpi = np.where(use, pi - pibar_v[vid], 0.0)
+        signal = np.bincount(vid, w * dpi ** 2, minlength=M)
+        noise = np.bincount(vid, w * (1 - w) * eta, minlength=M)
+        num = float(np.sum(n_v * np.maximum(signal - noise, 0.0)))
+        den = float(np.sum(n_v * pibar_v * (1 - pibar_v)))
+        rho2 = num / den if den > 0 else np.nan
+        if not np.isfinite(rho2) or rho2 <= 0:
+            rho2 = np.nan
+        # residual SD of Y pooled within (cell, arm)
+        me = self._exp_moments(self._y)
+        dof = np.where(use[:, None], np.maximum(me['n'] - 1, 0), 0.0)
+        var = np.where(dof > 0, np.nan_to_num(me['var']), 0.0)
+        sigma = (float(np.sqrt(np.sum(dof * var) / dof.sum()))
+                 if dof.sum() > 0 else np.nan)
+        return dict(n=self.nobs, n_a=self.nobs_pre,
+                    pibar=float(pt['pi_hat']), rho2=float(rho2),
+                    cells=int(use.sum()),
+                    q=float(_safe_div(np.sum(n1[use]), np.sum(ncell))),
+                    sigma=sigma)
+
     def tidy(self):
         return self.estimates
+
+    def _bound_lines(self, rule, population=True):
+        '''Lines of the sharp-bounds block of summary().'''
+        b = self.bounds.to_polars()
+        share = float(b['share'][0])
+
+        def block(title, target):
+            out = [title, f"{'':12s} [low, high]           CI of the set",
+                   rule]
+            for r in b.filter(pl.col('target') == target
+                              ).iter_rows(named=True):
+                out.append(f"{r['parameter']:12s} [{r['low']:8.4f}, "
+                           f"{r['high']:8.4f}]  "
+                           f"[{r['ci_low']:8.4f}, {r['ci_high']:8.4f}]")
+            return out
+        s = block('Sharp bounds: stratum parameters', 'stratum')
+        s.append('(tau_E0, delta_1 among the not / the pre-exposed; '
+                 'transport only, no separability)')
+        st = b.filter(pl.col('target') == 'stratum')
+        po = b.filter(pl.col('target') == 'population')
+        if not population:
+            po = po.clear()
+        differ = (po.height > 0 and not np.allclose(
+            st.select('low', 'high').to_numpy(),
+            po.select('low', 'high').to_numpy(), atol=1e-8, equal_nan=True))
+        if differ:
+            s += ['', *block('Sharp bounds: population parameters',
+                             'population')]
+            s.append('(tau_E, delta in the whole population; adds '
+                     'pre-exposure mean independence)')
+        elif po.height > 0:
+            s.append('(population parameters tau_E, delta: same bounds, '
+                     'pi(z, v) constant)')
+        s.append(f"(pooled over the used cells, {share:.1%} of the "
+                 f"experimental units; the CI is the basic")
+        s.append(" bootstrap interval of the identified set; see .bounds)")
+        return s
 
     def compare(self, truth):
         '''
@@ -1354,7 +1603,8 @@ class ate():
                              .cast(pl.Int64)))
         return tp.tibble(res)
 
-    def summary(self, diagnostics=False, sensitivity=False):
+    def summary(self, diagnostics=False, sensitivity=False, bounds=True,
+                population=True):
         '''
         Print the estimates.
 
@@ -1362,6 +1612,15 @@ class ate():
                      support, leverage, linearity, bounds, anchors).
         sensitivity  also print the sensitivity block
                      (fit.sensitivity.summary()).
+        bounds       print the pooled sharp bounds (fit.bounds) of the
+                     stratum parameters tau_E0, delta_1, Delta_10 and,
+                     when they differ, of the population parameters
+                     tau_E, delta, Delta, with the bootstrap interval
+                     of the identified set.
+        population   include the population parameters tau_E, delta,
+                     Delta (and their _unc versions) in the estimates
+                     table and in the bounds block; False restricts
+                     the report to the stratum parameters.
         '''
         o = self.opts
         rule = '-' * 62
@@ -1381,10 +1640,23 @@ class ate():
             'Estimates                    est.      (se)      CI',
             rule,
         ]
-        for r in self.estimates.to_polars().iter_rows(named=True):
+        est = self.estimates.to_polars()
+        if not population:
+            est = est.filter(~pl.col('parameter').str.replace('_unc$', '')
+                             .is_in(POPULATION_PARAMETERS))
+        for r in est.iter_rows(named=True):
             s.append(f"{r['parameter']:12s} {r['estimate']:8.4f}  "
                      f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
-        s.append('(_unc = without the attenuation correction)')
+        if population:
+            s.append('(tau_E, delta, Delta: population parameters, '
+                     'weights p(v);')
+            s.append(' add pre-exposure mean independence. '
+                     '_unc = without the attenuation correction)')
+        else:
+            s.append('(_unc = without the attenuation correction)')
+
+        if bounds and self.bounds is not None:
+            s += ['', *self._bound_lines(rule, population)]
 
         if diagnostics:
             d = self.diagnostics
@@ -1402,8 +1674,9 @@ class ate():
                 f"{su['dropped_cells']} dropped ({su['dropped_share']:.1%})",
                 f"leverage: {lv['rows_retained']}/{lv['rows']} V rows retained; "
                 f"trimmed weight share tau_E0 {lv['trimmed_share_tau_E0']:.1%}, "
-                f"delta_1 {lv['trimmed_share_delta_1']:.1%}; min R {lv['R_min']:.3f}, "
-                f"pooled R {lv['R_pool']:.3f}",
+                f"delta_1 {lv['trimmed_share_delta_1']:.1%}, "
+                f"population {lv['trimmed_share_pop']:.1%}; "
+                f"min R {lv['R_min']:.3f}, pooled R {lv['R_pool']:.3f}",
                 f"linearity: global p = {li['p_global']:.3f} "
                 f"({li['testable_rows']} testable rows); "
                 f"sigma_e pooled {self.info['sigma_e_pool']:.4f} "
@@ -1744,7 +2017,8 @@ class select():
                    'trimmed', 'dropped', 'rows_outside_I',
                    'RV_tau_E0', 'RV_delta_1', 'RV_Delta_10',
                    'k_tau_E0', 'k_delta_1']
-        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
+                  'tau_E', 'delta', 'Delta']
         gates = self.active_gates
         if fit is None:
             row.update({m: np.nan for m in metrics})

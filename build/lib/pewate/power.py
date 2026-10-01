@@ -84,6 +84,7 @@ POWER = .80        # power 1 - beta
 Q = .50            # share of the experimental sample exposed
 R_TARGET = .90     # target expected reliability of the pre-exposure rates
 SAFETY = 1.25      # margin on kappa, calibrated at R = 0.90
+SIGMA = .20        # residual SD of the outcome (effects in outcome units)
 R_MARGIN = .85     # below: the margin no longer covers the simulated excess
 R_FLOOR = .70      # below: the design should not be fielded
 PARAMETERS = ('tau_E0', 'delta_1')
@@ -262,7 +263,7 @@ def pilot(data, P='P', Z=None, V=None, level=None):
 class calculate():
 
     def __init__(self, *, n=None, n_a=None, effect=None,
-                 pibar=.5, rho2=.10, cells=16, q=Q, sigma=1.0,
+                 pibar=.5, rho2=.10, cells=16, q=Q, sigma=SIGMA,
                  alpha=ALPHA, power=POWER, R=R_TARGET, safety=SAFETY,
                  parameter=PARAMETERS, round_to=1):
         '''
@@ -297,8 +298,9 @@ class calculate():
                  groups in two V cells).
         q        share of the experiment exposed (default 0.5).
         sigma    residual standard deviation of the outcome (default
-                 1: effects in SD units). For a binary outcome use
-                 sqrt(p (1 - p)).
+                 0.2); the effect is converted to d = effect / sigma
+                 SD. Set sigma = 1 to give effects in SD units; for a
+                 binary outcome use sqrt(p (1 - p)).
         alpha    two-sided test level (default 0.05).
         power    target power (default 0.80). Ignored when both n and
                  effect are given (power is then the output).

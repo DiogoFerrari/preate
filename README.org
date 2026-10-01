@@ -47,7 +47,7 @@ variables within which separability is assumed. Coarsen a continuous
 
 * The fitted object
 
-** =summary(diagnostics=False, sensitivity=False, bounds=True)=
+** =summary(diagnostics=False, sensitivity=False, bounds=True, population=True)=
 
 Prints the report. The default shows the header (sample sizes, =Z=/=V=
 structure, coding of =Y=, =E=, =P=, estimation options), the
@@ -103,6 +103,10 @@ Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
 ==============================================================
 #+end_example
 
+- =population=False= :: restricts the report to the stratum
+  parameters: the rows =tau_E=, =delta=, =Delta= (and their =_unc=
+  versions) leave the estimates table and the population block leaves
+  the sharp bounds.
 - =bounds=False= :: omits the sharp-bounds blocks (the table is
   =fit.bounds=). The cell bounds are the sharp bounds of Proposition
   "Sharp bounds" of the supplementary material, which need only the

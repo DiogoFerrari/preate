@@ -564,10 +564,15 @@ class data():
         tau_P = sum(d['p'] * d['pi'] * d['tau_P']
                     for d in per_v.values()) / pi_pop
         ate = (1 - pi_pop) * tau_E0 + pi_pop * delta_1
+        # population parameters: the cell effects do not depend on P,
+        # so tau_E = E[tau_E0(X)] and delta = E[delta_1(X)] under p(x)
+        tau_E = (p * tE0).sum()
+        delta = (p * d1).sum()
         return {
             'pi': pi_pop, 'tau_E0': tau_E0, 'delta_1': delta_1,
             'tau_P': tau_P, 'tau_R': tau_P + delta_1, 'ate': ate,
             'Delta_10': delta_1 - tau_E0,
+            'tau_E': tau_E, 'delta': delta, 'Delta': delta - tau_E,
             'by_v': list(per_v.values()),
             'specs': self.specs, 'separable': self.separable,
             'outcome': self.outcome, 'sd': self.sd, 'n': self.n,
@@ -587,7 +592,8 @@ class data():
             rows = {'pi': t['pi'], 'tau_E0': t['tau_E0'],
                     'delta_1': t['delta_1'], 'tau_P': t['tau_P'],
                     'tau_R': t['tau_R'], 'Delta_10': t['Delta_10'],
-                    'ate': t['ate']}
+                    'ate': t['ate'], 'tau_E': t['tau_E'],
+                    'delta': t['delta'], 'Delta': t['Delta']}
         elif level == 'sample':
             c = self.codes['exp']
             P = c['P'] == 1
@@ -597,8 +603,11 @@ class data():
             tR = (c['Y11'] - c['Y00'])[P].mean()
             pi = P.mean()
             tau = np.where(P, c['Y11'] - c['Y10'], c['Y01'] - c['Y00'])
+            tE = (c['Y01'] - c['Y00']).mean()
+            d = (c['Y11'] - c['Y10']).mean()
             rows = {'pi': pi, 'tau_E0': tE0, 'delta_1': d1, 'tau_P': tP,
-                    'tau_R': tR, 'Delta_10': d1 - tE0, 'ate': tau.mean()}
+                    'tau_R': tR, 'Delta_10': d1 - tE0, 'ate': tau.mean(),
+                    'tau_E': tE, 'delta': d, 'Delta': d - tE}
         else:
             raise ValueError("level must be 'population' or 'sample'")
         return tp.tibble(pl.DataFrame({'parameter': list(rows),

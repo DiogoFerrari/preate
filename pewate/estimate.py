@@ -1547,7 +1547,7 @@ class ate():
     def tidy(self):
         return self.estimates
 
-    def _bound_lines(self, rule):
+    def _bound_lines(self, rule, population=True):
         '''Lines of the sharp-bounds block of summary().'''
         b = self.bounds.to_polars()
         share = float(b['share'][0])
@@ -1566,6 +1566,8 @@ class ate():
                  'transport only, no separability)')
         st = b.filter(pl.col('target') == 'stratum')
         po = b.filter(pl.col('target') == 'population')
+        if not population:
+            po = po.clear()
         differ = (po.height > 0 and not np.allclose(
             st.select('low', 'high').to_numpy(),
             po.select('low', 'high').to_numpy(), atol=1e-8, equal_nan=True))
@@ -1601,7 +1603,8 @@ class ate():
                              .cast(pl.Int64)))
         return tp.tibble(res)
 
-    def summary(self, diagnostics=False, sensitivity=False, bounds=True):
+    def summary(self, diagnostics=False, sensitivity=False, bounds=True,
+                population=True):
         '''
         Print the estimates.
 
@@ -1614,6 +1617,10 @@ class ate():
                      when they differ, of the population parameters
                      tau_E, delta, Delta, with the bootstrap interval
                      of the identified set.
+        population   include the population parameters tau_E, delta,
+                     Delta (and their _unc versions) in the estimates
+                     table and in the bounds block; False restricts
+                     the report to the stratum parameters.
         '''
         o = self.opts
         rule = '-' * 62
@@ -1633,15 +1640,23 @@ class ate():
             'Estimates                    est.      (se)      CI',
             rule,
         ]
-        for r in self.estimates.to_polars().iter_rows(named=True):
+        est = self.estimates.to_polars()
+        if not population:
+            est = est.filter(~pl.col('parameter').str.replace('_unc$', '')
+                             .is_in(POPULATION_PARAMETERS))
+        for r in est.iter_rows(named=True):
             s.append(f"{r['parameter']:12s} {r['estimate']:8.4f}  "
                      f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
-        s.append('(tau_E, delta, Delta: population parameters, weights p(v);')
-        s.append(' add pre-exposure mean independence. '
-                 '_unc = without the attenuation correction)')
+        if population:
+            s.append('(tau_E, delta, Delta: population parameters, '
+                     'weights p(v);')
+            s.append(' add pre-exposure mean independence. '
+                     '_unc = without the attenuation correction)')
+        else:
+            s.append('(_unc = without the attenuation correction)')
 
         if bounds and self.bounds is not None:
-            s += ['', *self._bound_lines(rule)]
+            s += ['', *self._bound_lines(rule, population)]
 
         if diagnostics:
             d = self.diagnostics
