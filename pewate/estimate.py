@@ -2440,6 +2440,7 @@ class select():
                      "right: gates passed", fontsize=9)
         ax.legend(fontsize=8, loc='upper right')
         ax.grid(axis='x', linewidth=.3)
+        ax.figure.tight_layout()
         return ax
 
     def summary(self, n=10, verbose=False):
