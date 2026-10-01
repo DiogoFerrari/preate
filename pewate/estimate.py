@@ -2154,8 +2154,9 @@ class select():
           .plot()  compare the interval widths across combinations.
           .plot_estimates()  estimates and intervals of the strata
                    parameters across combinations, one panel each.
-          .plot_distance()  distance of the strata and population
-                   parameters from the ATE across combinations.
+          .plot_distance()  absolute distance of the strata (and
+                   population) parameters from the ATE across
+                   combinations.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
             if k in options:
@@ -2513,7 +2514,7 @@ class select():
         population  also draw, after them, the population counterpart
                     of each stratum parameter in `parameters` (tau_E
                     for tau_E0, delta for delta_1, Delta for Delta_10;
-                    default True).
+                    default False).
         ci          draw the confidence intervals (default True);
                     False shows the point estimates only.
         panels      True (default): one panel per parameter, side by
@@ -2622,27 +2623,31 @@ class select():
         return axes
 
     def plot_distance(self, min_pass=5, n=None,
-                      parameters=('tau_E0', 'delta_1'), population=True,
-                      ci=True, ax=None):
+                      parameters=('tau_E0', 'delta_1'), population=False,
+                      ci=False, ax=None):
         '''
-        Distance of the strata and the population parameters from
-        the ATE across combinations, in one panel.
+        Absolute distance of the strata and the population parameters
+        from the ATE across combinations, in one panel.
 
         The y axis is that of `plot_estimates` (the "Z | V"
-        combinations, best at the top); the x axis is the estimate
-        minus the ATE of the same combination, with a line at zero.
-        One colour and marker per parameter, with a legend. Filled
-        markers: every gate passed; hollow: some gate failed. The
-        number of gates passed is printed at the right.
+        combinations, best at the top); the x axis is |estimate -
+        ATE| of the same combination, with a line at zero. One colour
+        and marker per parameter, with a legend. Filled markers:
+        every gate passed; hollow: some gate failed. The number of
+        gates passed is printed at the right.
 
-        min_pass, n, parameters, population  as in `plot_estimates`
-                    (the ATE itself is not drawn).
-        ci          draw the intervals of the distances (default
-                    True). They come from the joint bootstrap
-                    replicates of the parameter and the ATE in the
-                    screening fit (percentile, pivoted on the
-                    uncorrected line for the corrected targets as in
-                    the estimates), so they need keep_fits=True;
+        min_pass, n, parameters  as in `plot_estimates` (the ATE
+                    itself is not drawn).
+        population  also draw the population counterpart of each
+                    stratum parameter (default False).
+        ci          draw intervals of the absolute distances (default
+                    False). The interval of the signed distance comes
+                    from the joint bootstrap replicates of the
+                    parameter and the ATE in the screening fit
+                    (percentile, pivoted on the uncorrected line for
+                    the corrected targets as in the estimates) and is
+                    mapped through the absolute value: its lower end
+                    is 0 when it covers 0. Needs keep_fits=True;
                     otherwise only the points are drawn, with a
                     warning.
         ax          matplotlib Axes to draw on (default: a new figure).
@@ -2686,7 +2691,8 @@ class select():
                 figsize=(8, (.2 + .15 * len(params)) * len(rows) + 1.5))
 
         def interval(r, k):
-            '''Bootstrap interval of est_k - ate for one combination.'''
+            '''Bootstrap interval of |est_k - ate| for one combination:
+            the interval of the signed distance mapped through abs.'''
             fit = self.fits.get((tuple(z for z in r['Z'] if z),
                                  tuple(v for v in r['V'] if v)))
             if fit is None or not fit.boot or k not in fit.boot:
@@ -2701,14 +2707,16 @@ class select():
                 d = rep - plug
                 lo = est - np.nanpercentile(d, 100 * (1 - alpha / 2))
                 hi = est - np.nanpercentile(d, 100 * alpha / 2)
-            return lo, hi
+            if lo <= 0 <= hi:
+                return 0.0, max(abs(lo), abs(hi))
+            return min(abs(lo), abs(hi)), max(abs(lo), abs(hi))
 
         step = .7 / len(params)
         offsets = (np.arange(len(params)) - (len(params) - 1) / 2) * step
         for j, k in enumerate(params):
             color, marker = f'C{j}', markers[j % len(markers)]
             for yi, r in zip(y - offsets[j], rows):
-                dist = r[k] - r['ate']
+                dist = abs(r[k] - r['ate'])
                 if ci:
                     lo, hi = interval(r, k)
                     if np.isfinite(lo) and np.isfinite(hi):
@@ -2718,12 +2726,12 @@ class select():
                         color=color, linestyle='none',
                         markerfacecolor=color if r['pass_all'] else 'white')
             ax.plot([], [], marker=marker, color=color, linestyle='none',
-                    label=PARAMETER_TEX.get(k, k) + r' $-$ ATE')
+                    label='|' + PARAMETER_TEX.get(k, k) + r' $-$ ATE|')
         ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
         ax.set_yticks(y)
         ax.set_yticklabels(labels, fontsize=8)
         ax.set_ylim(-1, len(rows))
-        ax.set_xlabel("distance from the ATE"
+        ax.set_xlabel("absolute distance from the ATE"
                       + (f" and {int(level * 100)}% CI" if ci else ""))
         ax.grid(axis='x', linewidth=.3)
         ax.legend(fontsize=9, loc='best')
@@ -2732,7 +2740,7 @@ class select():
             ax.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
                     va='center', fontsize=8, color='0.3', clip_on=False)
         ax.figure.suptitle(
-            f"Distance from the ATE by (Z, V); combinations passing >= "
+            f"Absolute distance from the ATE by (Z, V); combinations passing >= "
             f"{min_pass} gates; filled: all gates passed; right: gates "
             "passed", fontsize=9)
         _tight(ax.figure)

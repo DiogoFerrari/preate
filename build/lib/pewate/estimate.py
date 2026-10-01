@@ -2622,7 +2622,7 @@ class select():
         return axes
 
     def plot_distance(self, min_pass=5, n=None,
-                      parameters=('tau_E0', 'delta_1'), population=True,
+                      parameters=('tau_E0', 'delta_1'), population=False,
                       ci=True, ax=None):
         '''
         Distance of the strata and the population parameters from
