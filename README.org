@@ -47,11 +47,11 @@ variables within which separability is assumed. Coarsen a continuous
 
 * The fitted object
 
-** =summary(diagnostics=False, sensitivity=False)=
+** =summary(diagnostics=False, sensitivity=False, bounds=True)=
 
 Prints the report. The default shows the header (sample sizes, =Z=/=V=
-structure, coding of =Y=, =E=, =P=, estimation options) and the
-estimates table:
+structure, coding of =Y=, =E=, =P=, estimation options), the
+estimates table and the pooled sharp bounds:
 
 #+begin_example
 ==============================================================
@@ -75,8 +75,51 @@ tau_E0_unc     0.1447  (0.0346)  [  0.0619,   0.1986]
 delta_1_unc    0.0969  (0.0334)  [  0.0462,   0.1753]
 Delta_10_unc  -0.0478  (0.0611)  [ -0.1342,   0.0976]
 (_unc = without the attenuation correction)
+
+Sharp bounds: stratum parameters
+             [low, high]           CI of the set
+--------------------------------------------------------------
+tau_E0       [ -0.3338,   0.5932]  [ -0.4825,   0.7477]
+delta_1      [ -0.3396,   0.5604]  [ -0.4912,   0.7013]
+Delta_10     [ -0.9328,   0.8942]  [ -1.2094,   1.1546]
+(tau_E0, delta_1 among the not / the pre-exposed; transport only, no separability)
+
+Sharp bounds: population parameters
+             [low, high]           CI of the set
+--------------------------------------------------------------
+tau_E        [ -0.4885,   0.7179]  [ -0.6376,   0.8590]
+delta        [ -0.4869,   0.6837]  [ -0.6361,   0.8121]
+Delta        [ -1.2048,   1.1722]  [ -1.4655,   1.4112]
+(tau_E, delta in the whole population; adds pre-exposure mean independence)
+(pooled over the used cells, 94.6% of the experimental units; the CI is the basic
+ bootstrap interval of the identified set; see .bounds)
 ==============================================================
 #+end_example
+
+- =bounds=False= :: omits the sharp-bounds blocks (the table is
+  =fit.bounds=). The cell bounds are the sharp bounds of Proposition
+  "Sharp bounds" of the supplementary material, which need only the
+  transport assumption, neither separability nor relevance, so no row
+  is trimmed for leverage. They are pooled over the used cells into
+  bounds on two pairs of parameters:
+  - the *stratum parameters* =tau_E0 = E[tau_E0(X) | P = 0]= and
+    =delta_1 = E[delta_1(X) | P = 1]=, with the stratum weights
+    =p(z, v)(1 - pi(z, v))= and =p(z, v) pi(z, v)=; =Delta_10= is the
+    difference of the two;
+  - the *population parameters* =tau_E = E[tau_E(X)]= and
+    =delta = E[delta(X)]=, which add the pre-exposure mean-independence
+    assumption: under it =tau_E(x) = tau_E0(x)= and =delta(x) = delta_1(x)=
+    in every cell, so the same cell bounds apply with the population
+    weights =p(z, v)=; =Delta = delta - tau_E=.
+  The two pairs coincide when =pi(z, v)= is constant, and the
+  population block is printed only when they differ. The bounds are
+  what the data say without separability, next to the point estimates
+  that separability buys. The point bound is a plug-in average of
+  trimmed means, which are inward-biased in thin cells (with a binary
+  =Y= a cell endpoint sits at 0 or 1 and can only move inward), so the
+  "CI of the set" is the basic bootstrap interval of the two endpoints,
+  which reflects the replicates outward and covers the population
+  bound; read the point bound together with it.
 
 - =diagnostics=True= :: adds assignment rates, support of the
   experimental cells in the pre-exposure sample, leverage (retained =V=
@@ -112,14 +155,31 @@ The difference between =n= and =nobs= is the share of the experiment
 that falls in cells without pre-exposure support or with too few
 observations per arm; =diagnostics['support']= gives the breakdown.
 
+- =fit.power_parameters= :: dict with the planning inputs of
+  =power.calculate= estimated from the fit: =n= (=nobs=), =n_a=
+  (=nobs_pre=), =pibar= (the estimate of =pi=), =rho2= (share of the
+  variance of pre-exposure explained by =Z= within the =V= cells, net
+  of the sampling noise of =pi_hat=), =cells= (used =(z, v)= cells),
+  =q= (share exposed) and =sigma= (residual SD of the outcome within
+  =(z, v, E)= cells). See "Sample size and power" for its use.
+
 ** Tables
 
 All tables are =tidypolars4sci= tibbles.
 
 - =fit.estimates= :: one row per aggregate parameter (=pi=, =ate=,
   =tau_E0=, =delta_1=, =Delta_10= and the =_unc= versions without the
-  attenuation correction) with estimate, bootstrap SE and CI.
+  attenuation correction) with estimate, bootstrap SE and CI, and, for
+  =tau_E0=, =delta_1= and =Delta_10=, the pooled sharp bound
+  (=bound_low=, =bound_high=) with the basic bootstrap interval of the
+  set (=bound_ci_low=, =bound_ci_high=); =NaN= on the other rows.
   =fit.tidy()= returns the same table.
+- =fit.bounds= :: one row per bounded parameter: the stratum pair
+  =tau_E0=, =delta_1=, =Delta_10= and the population pair =tau_E=,
+  =delta=, =Delta= (column =target=), with =low=, =high=, the basic
+  bootstrap interval of the set =ci_low=, =ci_high=, and =share=, the
+  share of experimental units in the pooled cells. See =summary()=
+  for the weights and assumptions behind each pair.
 - =fit.by_v= :: one row per =V= cell: sample sizes, the fitted line
   (=pibar=, =taubar=, =sigma_pi=, =R=), the per-cell targets with
   intervals, the raw and noise-corrected dispersions (=sigma_pi_c=,
@@ -344,6 +404,21 @@ pilot or an earlier pre-exposure survey with the same predictors,
 inputs = power.pilot(sim.data['pre'], P='P', Z=['interest', 'education'],
                      V=['partisanship', 'ideology'])   # pibar, rho2, cells, n_a
 power.calculate(effect=.3, **{k: v for k, v in inputs.items() if k != 'n_a'})
+#+end_src
+
+A fitted =estimate.ate= object provides the same inputs, plus the
+samples, the share exposed and the residual SD of the outcome, in
+=fit.power_parameters=; unpacked into the calculator they give the
+smallest effect the fielded design detects, the power against a given
+effect, or (dropping =n= and =n_a=) the samples of a new study with
+the same predictors and outcome:
+
+#+begin_src python
+pars = fit.power_parameters          # n, n_a, pibar, rho2, cells, q, sigma
+power.calculate(**pars).summary()                 # detectable effect
+power.calculate(effect=.3, **pars).summary()      # power
+new = {k: v for k, v in pars.items() if k not in ('n', 'n_a')}
+power.calculate(effect=.3, **new).summary()       # sizes for a new study
 #+end_src
 
 When =n_a= is given, its expected reliability replaces =R=. A warning
