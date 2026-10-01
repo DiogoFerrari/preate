@@ -400,7 +400,8 @@ sel.summary()        # ranked table of the combinations
                      # verbose=True explains the columns and gates
 sel.best             # {'Z': [...], 'V': [...]}
 sel.plot()           # CI widths across combinations
-sel.plot_estimates() # ATE, tau_E0 and delta_1 with CIs, one panel
+sel.plot_estimates() # ATE, strata (tau_E0, delta_1) and population
+                     # (tau_E, delta) parameters with CIs, one panel
                      # each; panels=False overlays them in one plot
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
@@ -445,15 +446,18 @@ interval endpoint is 0 at moderate sample sizes. Set
 them.
 
 =sel.table= (also =sel.tidy()=) holds every combination with its
-estimates, SEs, widths, gate metrics and flags, the number of gates
+estimates, SEs, intervals and widths of the strata and the population
+parameters, the gate metrics and flags, the number of gates
 passed (=n_pass=), rank, and the error message of combinations that
 could not be fit; =Z= and =V= are list columns of variable names
 (=[""]= for no =V=). =sel.tidy(long=True)= has one row per
 combination and parameter; =sel.plot()= draws the interval widths of
 the top combinations and =sel.plot_estimates(min_pass=5)= the
-estimates and intervals of the ATE, =tau_E0= and =delta_1= for the
-combinations passing at least =min_pass= gates, one panel each or
-overlaid in one plot with =panels=False= (=ate=False= drops the ATE); =sel.fits= keeps the
+estimates and intervals of the ATE, the strata parameters =tau_E0=
+and =delta_1= and their population counterparts =tau_E= and =delta=
+for the combinations passing at least =min_pass= gates, one panel
+each or overlaid in one plot with =panels=False= (=ate=False= drops
+the ATE, =population=False= the population parameters); =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any

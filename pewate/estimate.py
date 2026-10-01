@@ -2013,6 +2013,13 @@ class sensitivity():
 # ---------------------------------------------------------------------
 # Automatic selection of Z and V
 # ---------------------------------------------------------------------
+# parameters carried in select.table: the strata parameters (reference)
+# and the population parameters
+SELECT_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
+                     'tau_E', 'delta', 'Delta']
+# population counterpart of each stratum parameter
+POPULATION_OF = {'tau_E0': 'tau_E', 'delta_1': 'delta', 'Delta_10': 'Delta'}
+
 SELECT_GATES = dict(linearity_alpha=.05, R_pool=R_POOL_WARN,
                     max_trimmed=.2, max_dropped=.2, bounds=True,
                     rv_positive=False, min_k=None)
@@ -2130,7 +2137,7 @@ class select():
         An object with:
           .table   tibble, one row per combination, ranked: Z, V (lists
                    of names; [''] for no V), sizes, estimates and SEs
-                   of the strata parameters,
+                   of the strata and the population parameters,
                    the width criterion, the gate metrics, one ok_<gate>
                    flag per active gate, n_pass, pass_all, rank, and
                    the error message of combinations that failed to fit.
@@ -2272,8 +2279,7 @@ class select():
                    'trimmed', 'dropped', 'rows_outside_I',
                    'RV_tau_E0', 'RV_delta_1', 'RV_Delta_10',
                    'k_tau_E0', 'k_delta_1']
-        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
-                  'tau_E', 'delta', 'Delta']
+        params = SELECT_PARAMETERS
         gates = self.active_gates
         if fit is None:
             row.update({m: np.nan for m in metrics})
@@ -2380,7 +2386,9 @@ class select():
         long=False  one row per combination: rank, Z and V (lists of
                     column names; [''] for no V), pass_all,
                     n_pass (number of gates passed), width, and for
-                    each of pi, ate, tau_E0, delta_1 and Delta_10 the
+                    each of pi, ate, the strata parameters tau_E0,
+                    delta_1, Delta_10 and the population parameters
+                    tau_E, delta, Delta the
                     estimate, _se, _low, _high (the interval of the
                     screening fit, under ci_method) and _width (2 z se,
                     the ranking width), the gate metrics, one ok_<gate>
@@ -2394,7 +2402,7 @@ class select():
             return self.table
         df = self.table.to_polars()
         ids = ['rank', 'Z', 'V', 'pass_all', 'n_pass', 'width']
-        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        params = SELECT_PARAMETERS
         parts = []
         for k in params:
             parts.append(df.select(
@@ -2428,7 +2436,7 @@ class select():
                     Combinations without a finite width are skipped.
         parameters  parameters whose widths are drawn (default: the
                     targets of the selection); any of pi, ate, tau_E0,
-                    delta_1, Delta_10.
+                    delta_1, Delta_10, tau_E, delta, Delta.
         ax          matplotlib Axes to draw on (default: a new figure
                     sized to the number of rows).
         criterion   draw the criterion bar.
@@ -2476,8 +2484,8 @@ class select():
         return ax
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
-                       parameters=('tau_E0', 'delta_1'), panels=True,
-                       axes=None):
+                       parameters=('tau_E0', 'delta_1'), population=True,
+                       panels=True, axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
         across combinations.
@@ -2497,9 +2505,13 @@ class select():
         n           at most this many top-ranked combinations (None
                     for all that qualify).
         ate         include the ATE, first (default True).
-        parameters  parameters after the ATE (default tau_E0 and
-                    delta_1); any of pi, ate, tau_E0, delta_1,
-                    Delta_10.
+        parameters  parameters after the ATE (default the strata
+                    parameters tau_E0 and delta_1); any of pi, ate,
+                    tau_E0, delta_1, Delta_10, tau_E, delta, Delta.
+        population  also draw, after them, the population counterpart
+                    of each stratum parameter in `parameters` (tau_E
+                    for tau_E0, delta for delta_1, Delta for Delta_10;
+                    default True).
         panels      True (default): one panel per parameter, side by
                     side, sharing the y axis; False: one plot with
                     the parameters overlaid.
@@ -2511,8 +2523,15 @@ class select():
         '''
         import matplotlib.pyplot as plt
         params = _as_list(parameters)
+        if population:
+            params += [POPULATION_OF[k] for k in params
+                       if k in POPULATION_OF and POPULATION_OF[k] not in params]
         if ate:
             params = ['ate'] + [k for k in params if k != 'ate']
+        bad = [k for k in params if k not in SELECT_PARAMETERS]
+        if bad:
+            raise ValueError(f"parameters must be among {SELECT_PARAMETERS}; "
+                             f"got {bad}")
         min_pass = min(min_pass, len(self.active_gates))
         df = (self.table.to_polars()
               .filter((pl.col('n_pass') >= min_pass)
@@ -2688,7 +2707,8 @@ class select():
             ('gates', 'codes of the active gates passed; * = all passed'),
         ]
         extra = [
-            ('.table only', 'pi, ate, Delta_10 and, for every parameter, '
+            ('.table only', 'pi, ate, Delta_10, the population parameters '
+                            'tau_E, delta, Delta and, for every parameter, '
                             '_se, _low, _high (interval of the screening '
                             'fit) and _width (2 z se); n_Z, '
                             'n_V; K, M (Z levels, V cells); nobs, nobs_pre '
