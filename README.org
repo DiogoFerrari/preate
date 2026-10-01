@@ -400,7 +400,8 @@ sel.summary()        # ranked table of the combinations
                      # verbose=True explains the columns and gates
 sel.best             # {'Z': [...], 'V': [...]}
 sel.plot()           # CI widths across combinations
-sel.plot_estimates() # estimates and CIs, one panel per strata parameter
+sel.plot_estimates() # ATE, tau_E0 and delta_1 with CIs, one plot;
+                     # panels=True for one panel per parameter
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
 

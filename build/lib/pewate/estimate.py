@@ -2459,32 +2459,38 @@ class select():
         return ax
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
-                       parameters=('tau_E0', 'delta_1'), axes=None):
+                       parameters=('tau_E0', 'delta_1'), panels=False,
+                       axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
-        across combinations, one panel per parameter.
+        across combinations.
 
         The (Z, V) combinations are the categories of the y axis
-        (labelled "Z | V", best at the top); each panel shows the
-        estimate of one parameter with its interval from the
-        screening fit (under ci_method). Filled markers: every gate
+        (labelled "Z | V", best at the top). Each parameter is drawn
+        with its estimate and interval from the screening fit (under
+        ci_method), either all in one plot (panels=False, default:
+        one colour and marker per parameter, with a legend) or in one
+        panel per parameter (panels=True). Filled markers: every gate
         passed; hollow: some gate failed. The number of gates passed
-        is printed at the right of the last panel.
+        is printed at the right.
 
         min_pass    keep the combinations that pass at least this many
                     gates (default 5, capped at the number of active
                     gates, so the default keeps those passing all).
         n           at most this many top-ranked combinations (None
                     for all that qualify).
-        ate         add a first panel with the ATE (default True).
-        parameters  one panel per parameter after the ATE (default
-                    tau_E0 and delta_1); any of pi, ate, tau_E0,
-                    delta_1, Delta_10.
-        axes        sequence of matplotlib Axes, one per panel
-                    (default: a new figure with the panels side by
-                    side, sharing the y axis).
+        ate         include the ATE, first (default True).
+        parameters  parameters after the ATE (default tau_E0 and
+                    delta_1); any of pi, ate, tau_E0, delta_1,
+                    Delta_10.
+        panels      False: one plot with the parameters overlaid;
+                    True: one panel per parameter, side by side,
+                    sharing the y axis.
+        axes        matplotlib Axes to draw on: one Axes when
+                    panels=False, a sequence with one Axes per
+                    parameter when panels=True (default: a new figure).
 
-        Returns the array of Axes.
+        Returns the Axes (panels=False) or the array of Axes.
         '''
         import matplotlib.pyplot as plt
         params = _as_list(parameters)
@@ -2502,6 +2508,56 @@ class select():
                              f"{min_pass} gates")
         rows = list(df.iter_rows(named=True))
         y = np.arange(len(rows))[::-1]
+        ng = len(self.active_gates)
+        ci = int(self.options.get('ci', .95) * 100)
+        markers = ['o', 's', 'D', '^', 'v']
+        labels = [f"{self._lab(r['Z'])} | {self._lab(r['V'])}" for r in rows]
+        title = (f"Estimates by (Z, V); combinations passing >= {min_pass} "
+                 "gates; filled: all gates passed; right: gates passed")
+
+        def draw(ax, k, yk, color, marker, label=None):
+            for yi, r in zip(yk, rows):
+                lo, hi = r[k + '_low'], r[k + '_high']
+                if np.isfinite(lo) and np.isfinite(hi):
+                    ax.plot([lo, hi], [yi, yi], color=color, linewidth=1.2,
+                            zorder=2)
+                ax.plot(r[k], yi, marker=marker, markersize=5, zorder=3,
+                        color=color, linestyle='none',
+                        markerfacecolor=color if r['pass_all'] else 'white')
+            if label is not None:        # legend proxy
+                ax.plot([], [], marker=marker, color=color, linestyle='none',
+                        label=label)
+
+        def annotate(ax):
+            xmin, xmax = ax.get_xlim()
+            for yi, r in zip(y, rows):
+                ax.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
+                        va='center', fontsize=8, color='0.3', clip_on=False)
+
+        if not panels:
+            if axes is None:
+                _, ax = plt.subplots(
+                    figsize=(8, (.2 + .15 * len(params)) * len(rows) + 1.5))
+            else:
+                ax = np.atleast_1d(axes)[0]
+            # dodge the parameters within each row
+            step = .7 / len(params)
+            offsets = (np.arange(len(params)) - (len(params) - 1) / 2) * step
+            for j, k in enumerate(params):
+                draw(ax, k, y - offsets[j], f'C{j}', markers[j % len(markers)],
+                     PARAMETER_TEX.get(k, k))
+            ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
+            ax.set_yticks(y)
+            ax.set_yticklabels(labels, fontsize=8)
+            ax.set_ylim(-1, len(rows))
+            ax.set_xlabel(f"estimate and {ci}% CI")
+            ax.grid(axis='x', linewidth=.3)
+            ax.legend(fontsize=9, loc='best')
+            annotate(ax)
+            ax.figure.suptitle(title, fontsize=9)
+            ax.figure.tight_layout()
+            return ax
+
         if axes is None:
             _, axes = plt.subplots(1, len(params), sharey=True,
                                    figsize=(4 * len(params) + 1,
@@ -2509,35 +2565,18 @@ class select():
         axes = np.atleast_1d(axes)
         if len(axes) != len(params):
             raise ValueError("axes must have one Axes per parameter")
-        ng = len(self.active_gates)
-        ci = int(self.options.get('ci', .95) * 100)
-        color = 'C0'
         for ax, k in zip(axes, params):
-            for yi, r in zip(y, rows):
-                lo, hi = r[k + '_low'], r[k + '_high']
-                if np.isfinite(lo) and np.isfinite(hi):
-                    ax.plot([lo, hi], [yi, yi], color=color, linewidth=1.2,
-                            zorder=2)
-                ax.plot(r[k], yi, marker='o', markersize=5, zorder=3,
-                        color=color,
-                        markerfacecolor=color if r['pass_all'] else 'white')
+            draw(ax, k, y, 'C0', 'o')
             ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
             ax.set_title(PARAMETER_TEX.get(k, k), fontsize=11)
             ax.set_xlabel(f"estimate and {ci}% CI")
             ax.grid(axis='x', linewidth=.3)
         axes[0].set_yticks(y)
-        axes[0].set_yticklabels([f"{self._lab(r['Z'])} | {self._lab(r['V'])}"
-                                 for r in rows], fontsize=8)
+        axes[0].set_yticklabels(labels, fontsize=8)
         axes[0].set_ylim(-1, len(rows))
-        last = axes[-1]
-        xmin, xmax = last.get_xlim()
-        for yi, r in zip(y, rows):
-            last.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
-                      va='center', fontsize=8, color='0.3', clip_on=False)
+        annotate(axes[-1])
         fig = axes[0].figure
-        fig.suptitle(
-            f"Estimates by (Z, V); combinations passing >= {min_pass} gates; "
-            "filled: all gates passed; right: gates passed", fontsize=9)
+        fig.suptitle(title, fontsize=9)
         fig.tight_layout()
         return axes
 
