@@ -159,6 +159,11 @@ MAIN_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
                    'tau_E_unc', 'delta_unc', 'Delta_unc']
 # population parameters (weights p(v); add pre-exposure mean independence)
 POPULATION_PARAMETERS = ['tau_E', 'delta', 'Delta']
+# TeX labels of the parameters for plots
+PARAMETER_TEX = {'pi': r'$\pi$', 'ate': r'ATE $\tau$',
+                 'tau_E0': r'$\tau_0^E$', 'delta_1': r'$\delta_1$',
+                 'Delta_10': r'$\Delta_{10}$', 'tau_E': r'$\tau^E$',
+                 'delta': r'$\delta$', 'Delta': r'$\Delta$'}
 # parameters with a pooled sharp bound in fit.estimates -> key prefix
 BOUNDED_PARAMETERS = {'tau_E0': 'bound_tau_E0', 'delta_1': 'bound_delta_1',
                       'Delta_10': 'bound_Delta_10',
@@ -2453,7 +2458,7 @@ class select():
         ax.figure.tight_layout()
         return ax
 
-    def plot_estimates(self, min_pass=3, n=None,
+    def plot_estimates(self, min_pass=5, n=None, ate=True,
                        parameters=('tau_E0', 'delta_1'), axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
@@ -2467,12 +2472,15 @@ class select():
         is printed at the right of the last panel.
 
         min_pass    keep the combinations that pass at least this many
-                    gates (default 3).
+                    gates (default 5, capped at the number of active
+                    gates, so the default keeps those passing all).
         n           at most this many top-ranked combinations (None
                     for all that qualify).
-        parameters  one panel per parameter (default tau_E0 and
-                    delta_1); any of pi, ate, tau_E0, delta_1, Delta_10.
-        axes        sequence of matplotlib Axes, one per parameter
+        ate         add a first panel with the ATE (default True).
+        parameters  one panel per parameter after the ATE (default
+                    tau_E0 and delta_1); any of pi, ate, tau_E0,
+                    delta_1, Delta_10.
+        axes        sequence of matplotlib Axes, one per panel
                     (default: a new figure with the panels side by
                     side, sharing the y axis).
 
@@ -2480,6 +2488,9 @@ class select():
         '''
         import matplotlib.pyplot as plt
         params = _as_list(parameters)
+        if ate:
+            params = ['ate'] + [k for k in params if k != 'ate']
+        min_pass = min(min_pass, len(self.active_gates))
         df = (self.table.to_polars()
               .filter((pl.col('n_pass') >= min_pass)
                       & pl.all_horizontal([pl.col(k).is_finite()
@@ -2511,7 +2522,7 @@ class select():
                         color=color,
                         markerfacecolor=color if r['pass_all'] else 'white')
             ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
-            ax.set_title(k, fontsize=10)
+            ax.set_title(PARAMETER_TEX.get(k, k), fontsize=11)
             ax.set_xlabel(f"estimate and {ci}% CI")
             ax.grid(axis='x', linewidth=.3)
         axes[0].set_yticks(y)
