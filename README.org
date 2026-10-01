@@ -405,7 +405,11 @@ sel.fit.summary()    # the best combination refit with refit_boot
 Every pair of a =Z= subset (sizes =min_Z= to =max_Z=, default 1 to 2)
 and a =V= subset (up to =max_V=, default 2, plus the unconditional
 analysis unless =include_no_V=False=) with no variable in both roles is
-fit with a short bootstrap (=boot=, default 300). Extra keyword
+fit with a short bootstrap (=boot=, default 300). Variables whose role
+is open go in =X=: each is tried as a =Z= and as a =V= (never both in
+the same combination), while variables given only in =Z= or only in
+=V= keep their role. =X= may be given alone or together with =Z= and
+=V=; =sel.pools= lists the variables tried in each role. Extra keyword
 arguments (=model_pre=, =method=, =ci=, ...) are passed to every fit.
 The combinations are ranked
 

@@ -2028,7 +2028,7 @@ def _subsets(items, lo, hi):
 class select():
 
     def __init__(self, data_exp, data_pre=None, *,
-                 Y='Y', E='E', P='P', Z=None, V=None,
+                 Y='Y', E='E', P='P', Z=None, V=None, X=None,
                  min_Z=1, max_Z=2, max_V=2, include_no_V=True,
                  target=('tau_E0', 'delta_1'), criterion='sum',
                  boot=300, refit_boot=2000, refit=True, gates=None,
@@ -2050,9 +2050,13 @@ class select():
         -----
         data_exp, data_pre, Y, E, P  as in `ate`.
         Z        candidate pre-exposure predictors (list of column
-                 names). Required.
+                 names). Required unless X is given.
         V        candidate adjustment variables. May overlap with Z:
                  a variable is never used in both roles at once.
+        X        candidates for either role: every X variable is tried
+                 both as a Z and as a V (never both at once in one
+                 combination). Variables given only in Z or only in V
+                 keep their role. X may be given alone or with Z and V.
         min_Z, max_Z   size range of the Z subsets (default 1 to 2).
         max_V    largest V subset (default 2). include_no_V also tries
                  the unconditional analysis (V = none).
@@ -2108,6 +2112,8 @@ class select():
                    flag per active gate, n_pass, pass_all, rank, and
                    the error message of combinations that failed to fit.
           .active_gates  names of the gates in use.
+          .pools   dict(Z=[...], V=[...]) of the variables tried in
+                   each role (the candidates plus X).
           .best    dict(Z=[...], V=[...]) of the top-ranked combination.
           .fit     the refit `ate` object of the best combination
                    (None when refit=False).
@@ -2121,9 +2127,9 @@ class select():
         unknown = set(options) - set(known)
         if unknown:
             raise TypeError(f"Unknown ate option(s): {sorted(unknown)}")
-        Zc, Vc = _as_list(Z), _as_list(V)
-        if not Zc:
-            raise ValueError("At least one Z candidate is required")
+        Zc, Vc, Xc = _as_list(Z), _as_list(V), _as_list(X)
+        if not Zc and not Xc:
+            raise ValueError("At least one Z (or X) candidate is required")
         target = _as_list(target)
         bad = set(target) - {'tau_E0', 'delta_1', 'Delta_10'}
         if bad:
@@ -2136,7 +2142,10 @@ class select():
         if unknown:
             raise ValueError(f"Unknown gate(s): {sorted(unknown)}")
         self.active_gates = self._active_gates()
-        self.candidates = dict(Z=Zc, V=Vc)
+        self.candidates = dict(Z=Zc, V=Vc, X=Xc)
+        # pools of each role: the X candidates join both
+        self.pools = dict(Z=Zc + [x for x in Xc if x not in Zc],
+                          V=Vc + [x for x in Xc if x not in Vc])
         self.target, self.criterion = target, criterion
         self.options = dict(options)
         self.names = dict(Y=Y, E=E, P=P)
@@ -2194,7 +2203,7 @@ class select():
 
     def _combinations(self):
         o = self.opts
-        Zc, Vc = self.candidates['Z'], self.candidates['V']
+        Zc, Vc = self.pools['Z'], self.pools['V']
         Vsets = list(_subsets(Vc, 0 if o['include_no_V'] else 1,
                               o['max_V']))
         if not Vsets:
@@ -2362,9 +2371,10 @@ class select():
              f"({len(self.combinations)} tried); criterion: {self.criterion} "
              f"of {int(self.options.get('ci', .95) * 100)}% CI widths of "
              f"{', '.join(self.target)}",
-             f"candidates Z = {self.candidates['Z']}; "
-             f"V = {self.candidates['V'] or 'none'}; screening bootstrap "
-             f"{self.opts['boot']}",
+             f"candidates Z = {self.candidates['Z'] or 'none'}; "
+             f"V = {self.candidates['V'] or 'none'}; "
+             f"X (either) = {self.candidates['X'] or 'none'}; "
+             f"screening bootstrap {self.opts['boot']}",
              f"best: Z = {self.best['Z']}, V = {self.best['V'] or 'none'}",
              '',
              f"{'rank':>4} {'Z':<24} {'V':<24} {'width':>7} "
