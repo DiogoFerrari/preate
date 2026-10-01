@@ -47,7 +47,7 @@ variables within which separability is assumed. Coarsen a continuous
 
 * The fitted object
 
-** =summary(diagnostics=False, sensitivity=False, bounds=True, population=True)=
+** =summary(diagnostics=False, sensitivity=False, bounds=True, population=True, strata=True, uncorrected=False, sep_line=True)=
 
 Prints the report. The default shows the header (sample sizes, =Z=/=V=
 structure, coding of =Y=, =E=, =P=, estimation options), the
@@ -103,11 +103,16 @@ Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
 ==============================================================
 #+end_example
 
-- =population=False= :: restricts the report to the stratum
-  parameters: the rows =tau_E=, =delta=, =Delta= (and their =_unc=
-  versions) leave the estimates table, the population block leaves
-  the sharp bounds and the selection-on-gains block leaves the
-  sensitivity report.
+- =population=False= :: removes the population parameters =tau_E=,
+  =delta=, =Delta= from the estimates table, the sharp bounds and the
+  sensitivity report. =strata=False= does the same for the stratum
+  parameters =tau_E0=, =delta_1=, =Delta_10=.
+- =uncorrected=True= :: also lists the =_unc= versions (without the
+  attenuation correction) of the parameters shown, in a group of
+  their own at the end of the estimates table.
+- =sep_line=False= :: drops the titled separator lines ("Strata
+  parameters", "Population parameters", "Uncorrected") that split the
+  estimates table into its groups.
 - =bounds=False= :: omits the sharp-bounds blocks (the table is
   =fit.bounds=). The cell bounds are the sharp bounds of Proposition
   "Sharp bounds" of the supplementary material, which need only the
@@ -200,9 +205,11 @@ All tables are =tidypolars4sci= tibbles.
   effects =E[tau_E(X)]= and =E[delta(X)]= under the pre-exposure
   mean-independence assumption (the paper's rung L2) and differ from
   the stratum parameters when =pibar(v)= varies across =v=. The six
-  bounded parameters also carry the pooled sharp bound (=bound_low=,
+  bounded parameters carry the pooled sharp bound (=bound_low=,
   =bound_high=) with the basic bootstrap interval of the set
-  (=bound_ci_low=, =bound_ci_high=); =NaN= on the other rows.
+  (=bound_ci_low=, =bound_ci_high=), and their =_unc= rows repeat it,
+  since the bounds use only the trimmed means and =pi_hat= and not the
+  line the correction acts on; =NaN= on =pi= and =ate=.
   =fit.tidy()= returns the same table.
 - =fit.bounds= :: one row per bounded parameter: the stratum pair
   =tau_E0=, =delta_1=, =Delta_10= and the population pair =tau_E=,

@@ -1155,7 +1155,9 @@ class ate():
             # pooled sharp bounds (no separability) on the strata
             # parameters, with the outer bootstrap interval of the
             # identified set [low endpoint's lower CI, high's upper CI]
-            pre = BOUNDED_PARAMETERS.get(k)
+            # the bounds do not involve the line, so the uncorrected
+            # rows carry the same bound as their corrected parameter
+            pre = BOUNDED_PARAMETERS.get(k.replace('_unc', ''))
             if pre is not None and pre + '_lo' in pt:
                 blo, bhi = self._bound_ci(pre)
                 row.update(bound_low=float(pt[pre + '_lo']),
@@ -1636,7 +1638,7 @@ class ate():
     def tidy(self):
         return self.estimates
 
-    def _bound_lines(self, rule, population=True):
+    def _bound_lines(self, rule, population=True, strata=True):
         '''Lines of the sharp-bounds block of summary().'''
         b = self.bounds.to_polars()
         share = float(b['share'][0])
@@ -1650,9 +1652,11 @@ class ate():
                            f"{r['high']:8.4f}]  "
                            f"[{r['ci_low']:8.4f}, {r['ci_high']:8.4f}]")
             return out
-        s = block('Sharp bounds: stratum parameters', 'stratum')
-        s.append('(tau_E0, delta_1 among the not / the pre-exposed; '
-                 'transport only, no separability)')
+        s = []
+        if strata:
+            s = block('Sharp bounds: stratum parameters', 'stratum')
+            s.append('(tau_E0, delta_1 among the not / the pre-exposed; '
+                     'transport only, no separability)')
         st = b.filter(pl.col('target') == 'stratum')
         po = b.filter(pl.col('target') == 'population')
         if not population:
@@ -1660,9 +1664,10 @@ class ate():
         differ = (po.height > 0 and not np.allclose(
             st.select('low', 'high').to_numpy(),
             po.select('low', 'high').to_numpy(), atol=1e-8, equal_nan=True))
-        if differ:
-            s += ['', *block('Sharp bounds: population parameters',
-                             'population')]
+        if po.height > 0 and (differ or not strata):
+            if s:
+                s.append('')
+            s += block('Sharp bounds: population parameters', 'population')
             s.append('(tau_E, delta in the whole population; adds '
                      'pre-exposure mean independence)')
         elif po.height > 0:
@@ -1693,7 +1698,8 @@ class ate():
         return tp.tibble(res)
 
     def summary(self, diagnostics=False, sensitivity=False, bounds=True,
-                population=True):
+                population=True, strata=True, uncorrected=False,
+                sep_line=True):
         '''
         Print the estimates.
 
@@ -1707,10 +1713,16 @@ class ate():
                      tau_E, delta, Delta, with the bootstrap interval
                      of the identified set.
         population   include the population parameters tau_E, delta,
-                     Delta (and their _unc versions) in the estimates
-                     table, the bounds block and the sensitivity block
-                     (their selection-on-gains analysis); False
-                     restricts the report to the stratum parameters.
+                     Delta in the estimates table, the bounds block
+                     and the sensitivity block (their
+                     selection-on-gains analysis).
+        strata       include the stratum parameters tau_E0, delta_1,
+                     Delta_10 in the same three places.
+        uncorrected  also list the _unc versions (without the
+                     attenuation correction) of the parameters shown.
+        sep_line     separate the groups of the estimates table
+                     (strata, population, uncorrected) with a titled
+                     line.
         '''
         o = self.opts
         rule = '-' * 62
@@ -1730,23 +1742,43 @@ class ate():
             'Estimates                    est.      (se)      CI',
             rule,
         ]
-        est = self.estimates.to_polars()
-        if not population:
-            est = est.filter(~pl.col('parameter').str.replace('_unc$', '')
-                             .is_in(POPULATION_PARAMETERS))
-        for r in est.iter_rows(named=True):
-            s.append(f"{r['parameter']:12s} {r['estimate']:8.4f}  "
-                     f"({r['se']:.4f})  [{r['low']:8.4f}, {r['high']:8.4f}]")
-        if population:
-            s.append('(tau_E, delta, Delta: population parameters, '
-                     'weights p(v);')
-            s.append(' add pre-exposure mean independence. '
-                     '_unc = without the attenuation correction)')
-        else:
-            s.append('(_unc = without the attenuation correction)')
+        est = {r['parameter']: r for r in
+               self.estimates.to_polars().iter_rows(named=True)}
 
-        if bounds and self.bounds is not None:
-            s += ['', *self._bound_lines(rule, population)]
+        def line(k):
+            r = est[k]
+            return (f"{k:12s} {r['estimate']:8.4f}  ({r['se']:.4f})  "
+                    f"[{r['low']:8.4f}, {r['high']:8.4f}]")
+
+        def sep(title):
+            if sep_line:
+                s.append(f"{title} ".ljust(len(rule), '-'))
+        strata_pars = ['tau_E0', 'delta_1', 'Delta_10']
+        shown = ((strata_pars if strata else [])
+                 + (POPULATION_PARAMETERS if population else []))
+        s += [line('pi'), line('ate')]
+        if strata:
+            sep('Strata parameters')
+            s += [line(k) for k in strata_pars]
+        if population:
+            sep('Population parameters')
+            s += [line(k) for k in POPULATION_PARAMETERS]
+        if uncorrected and shown:
+            sep('Uncorrected')
+            s += [line(k + '_unc') for k in shown]
+        notes = []
+        if strata:
+            notes.append('tau_E0, delta_1 among the not / the pre-exposed')
+        if population:
+            notes.append('tau_E, delta in the whole population, weights '
+                         'p(v), add pre-exposure mean independence')
+        if uncorrected and shown:
+            notes.append('_unc = without the attenuation correction')
+        if notes:
+            s.append('(' + ';\n '.join(notes) + ')')
+
+        if bounds and self.bounds is not None and (strata or population):
+            s += ['', *self._bound_lines(rule, population, strata)]
 
         if diagnostics:
             d = self.diagnostics
@@ -1782,8 +1814,8 @@ class ate():
                 "(exact for method='cells' with weights='shares')",
             ]
 
-        if sensitivity:
-            s += ['', *self.sensitivity._lines(rule, population)]
+        if sensitivity and (strata or population):
+            s += ['', *self.sensitivity._lines(rule, population, strata)]
 
         s.append('=' * 62)
         print('\n'.join(s))
@@ -1850,28 +1882,30 @@ class sensitivity():
             target=pl.lit('population'))
         return tp.tibble(pl.concat([st, po], how='diagonal'))
 
-    def summary(self, population=True):
+    def summary(self, population=True, strata=True):
         '''Print the robustness values, the per-V benchmark table and
         the final table; population=False omits the population
-        parameters.'''
+        parameters, strata=False the stratum parameters.'''
         rule = '-' * 62
-        print('\n'.join(['=' * 62, *self._lines(rule, population),
+        print('\n'.join(['=' * 62, *self._lines(rule, population, strata),
                          '=' * 62]))
 
-    def _lines(self, rule, population=True):
+    def _lines(self, rule, population=True, strata=True):
         population = population and self.population is not None
         conc = {'tau_E0': 'tau_E0 = 0', 'delta_1': 'delta_1 = 0',
                 'Delta_10': 'Delta_10 = 0'}
-        s = ['Sensitivity: robustness values of the pooled line',
-             rule,
-             'conclusion        RV    (raw)      CI               B*',
-             rule]
-        for r in self.table.to_polars().iter_rows(named=True):
-            s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
-                     f"({r['RV_raw']:.4f})  [{r['RV_low']:.4f}, "
-                     f"{r['RV_high']:.4f}]   {r['B_critical']:8.4f}")
-        s += ['(raw = with the sampling noise of pi_hat and tau_hat, an',
-              ' upper bound; worst-case V rows in .robustness)']
+        s = []
+        if strata:
+            s += ['Sensitivity: robustness values of the pooled line',
+                  rule,
+                  'conclusion        RV    (raw)      CI               B*',
+                  rule]
+            for r in self.table.to_polars().iter_rows(named=True):
+                s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
+                         f"({r['RV_raw']:.4f})  [{r['RV_low']:.4f}, "
+                         f"{r['RV_high']:.4f}]   {r['B_critical']:8.4f}")
+            s += ['(raw = with the sampling noise of pi_hat and tau_hat, an',
+                  ' upper bound; worst-case V rows in .robustness)']
         bench = self.benchmarks.to_polars()
         if bench.height == 0:
             s += ['', 'Benchmark: no V variables']
@@ -1880,8 +1914,9 @@ class sensitivity():
             return s
         chosen = self.benchmark
         w = max(8, max(len(v) for v in bench['variable']))
-        head = (f"{'V':{w}s}  sigma_tau_E0  sigma_delta_1   k_tau_E0  "
-                "k_delta_1  k_Delta_10")
+        head = f"{'V':{w}s}  sigma_tau_E0  sigma_delta_1"
+        if strata:
+            head += '   k_tau_E0  k_delta_1  k_Delta_10'
         if population:
             head += '  k_tau_E  k_delta  k_Delta'
         wide = '-' * max(len(rule), len(head))
@@ -1894,21 +1929,25 @@ class sensitivity():
               wide, head, wide]
         for r in bench.iter_rows(named=True):
             line = (f"{r['variable']:{w}s}  {r['sigma_tau_E0']:12.4f}  "
-                    f"{r['sigma_delta_1']:13.4f}   {r['k_tau_E0']:8.2f}  "
-                    f"{r['k_delta_1']:9.2f}  {r['k_Delta_10']:10.2f}")
+                    f"{r['sigma_delta_1']:13.4f}")
+            if strata:
+                line += (f"   {r['k_tau_E0']:8.2f}  {r['k_delta_1']:9.2f}  "
+                         f"{r['k_Delta_10']:10.2f}")
             if population:
                 line += (f"  {r['k_tau_E']:7.2f}  {r['k_delta']:7.2f}  "
                          f"{r['k_Delta']:7.2f}")
             s.append(line + ('  *' if r['benchmark'] else ''))
         s.append(f"(* = benchmark used in .tidy(): {chosen})")
-        s += ['', 'Sensitivity table (pooled RV and k against the benchmark)',
-              rule,
-              'conclusion        RV    (raw)      sigma_V      k',
-              rule]
-        for r in self.table.to_polars().iter_rows(named=True):
-            s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
-                     f"({r['RV_raw']:.4f})  {r['sigma_V']:8.4f}  "
-                     f"{r['k']:6.2f}")
+        if strata:
+            s += ['', 'Sensitivity table (pooled RV and k against the '
+                  'benchmark)',
+                  rule,
+                  'conclusion        RV    (raw)      sigma_V      k',
+                  rule]
+            for r in self.table.to_polars().iter_rows(named=True):
+                s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
+                         f"({r['RV_raw']:.4f})  {r['sigma_V']:8.4f}  "
+                         f"{r['k']:6.2f}")
         if population:
             s += ['', *self._population_lines(rule)]
         return s
