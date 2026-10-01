@@ -1656,7 +1656,7 @@ class ate():
         if strata:
             s = block('Sharp bounds: stratum parameters', 'stratum')
             s.append('(tau_E0, delta_1 among the not / the pre-exposed; '
-                     'transport only, no separability)')
+                     'assumes transport only, no separability)')
         st = b.filter(pl.col('target') == 'stratum')
         po = b.filter(pl.col('target') == 'population')
         if not population:
@@ -1668,8 +1668,8 @@ class ate():
             if s:
                 s.append('')
             s += block('Sharp bounds: population parameters', 'population')
-            s.append('(tau_E, delta in the whole population; adds '
-                     'pre-exposure mean independence)')
+            s.append('(tau_E, delta in the whole population; assumes '
+                     'transport and pre-exposure mean independence)')
         elif po.height > 0:
             s.append('(population parameters tau_E, delta: same bounds, '
                      'pi(z, v) constant)')
@@ -1739,7 +1739,7 @@ class ate():
             f"attenuation correction: {o['correct']}; bootstrap: {o['boot']} "
             f"({o['boot_pre']}, {o['ci_method']} {int(o['ci']*100)}% CI)",
             '',
-            'Estimates                    est.      (se)      CI',
+            'Estimates      est.     (se)      CI',
             rule,
         ]
         est = {r['parameter']: r for r in
@@ -1768,14 +1768,17 @@ class ate():
             s += [line(k + '_unc') for k in shown]
         notes = []
         if strata:
-            notes.append('tau_E0, delta_1 among the not / the pre-exposed')
+            notes.append('tau_E0, delta_1 among the not / the pre-exposed; '
+                         'assumes T and S')
         if population:
             notes.append('tau_E, delta in the whole population, weights '
-                         'p(v), add pre-exposure mean independence')
+                         'p(v); assumes T, S, and M')
         if uncorrected and shown:
             notes.append('_unc = without the attenuation correction')
         if notes:
-            s.append('(' + ';\n '.join(notes) + ')')
+            s.append('(Assumptions: T: transport; S: separability; '
+                     'M: pre-exposure mean independence')
+            s.append(' ' + '\n '.join(notes) + ')')
 
         if bounds and self.bounds is not None and (strata or population):
             s += ['', *self._bound_lines(rule, population, strata)]

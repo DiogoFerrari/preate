@@ -64,24 +64,21 @@ Coding: Y 1 = 'favor'; E 1 = 'yes'; P 1 = 'yes'
 Method: cells; pi model: saturated; weights: shares;
 attenuation correction: True; bootstrap: 1000 (nonparametric, percentile 95% CI)
 
-Estimates                    est.      (se)      CI
+Estimates      est.     (se)      CI
 --------------------------------------------------------------
 pi             0.5080  (0.0106)  [  0.4868,   0.5277]
 ate            0.1204  (0.0149)  [  0.0922,   0.1485]
+Strata parameters --------------------------------------------
 tau_E0         0.1840  (0.0483)  [  0.0905,   0.2793]
 delta_1        0.0588  (0.0466)  [ -0.0367,   0.1431]
 Delta_10      -0.1252  (0.0901)  [ -0.3067,   0.0486]
+Population parameters ----------------------------------------
 tau_E          0.1773  (0.0494)  [  0.0823,   0.2767]
 delta          0.0441  (0.0483)  [ -0.0509,   0.1357]
 Delta         -0.1332  (0.0921)  [ -0.3157,   0.0445]
-tau_E0_unc     0.1447  (0.0346)  [  0.0619,   0.1986]
-delta_1_unc    0.0969  (0.0334)  [  0.0462,   0.1753]
-Delta_10_unc  -0.0478  (0.0611)  [ -0.1342,   0.0976]
-tau_E_unc      0.1434  (0.0358)  [  0.0590,   0.2012]
-delta_unc      0.0880  (0.0342)  [  0.0371,   0.1706]
-Delta_unc     -0.0554  (0.0626)  [ -0.1457,   0.0943]
-(tau_E, delta, Delta: population parameters, weights p(v);
- add pre-exposure mean independence. _unc = without the attenuation correction)
+(Assumptions: T: transport; S: separability; M: pre-exposure mean independence
+ tau_E0, delta_1 among the not / the pre-exposed; assumes T and S
+ tau_E, delta in the whole population, weights p(v); assumes T, S, and M)
 
 Sharp bounds: stratum parameters
              [low, high]           CI of the set
@@ -89,7 +86,7 @@ Sharp bounds: stratum parameters
 tau_E0       [ -0.3338,   0.5932]  [ -0.4827,   0.7499]
 delta_1      [ -0.3396,   0.5604]  [ -0.4967,   0.7013]
 Delta_10     [ -0.9328,   0.8942]  [ -1.2175,   1.1575]
-(tau_E0, delta_1 among the not / the pre-exposed; transport only, no separability)
+(tau_E0, delta_1 among the not / the pre-exposed; assumes transport only, no separability)
 
 Sharp bounds: population parameters
              [low, high]           CI of the set
@@ -97,7 +94,7 @@ Sharp bounds: population parameters
 tau_E        [ -0.4885,   0.7179]  [ -0.6430,   0.8619]
 delta        [ -0.4869,   0.6837]  [ -0.6432,   0.8086]
 Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
-(tau_E, delta in the whole population; adds pre-exposure mean independence)
+(tau_E, delta in the whole population; assumes transport and pre-exposure mean independence)
 (pooled over the used cells, 94.6% of the experimental units; the CI is the basic
  bootstrap interval of the identified set; see .bounds)
 ==============================================================
