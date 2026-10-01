@@ -403,6 +403,7 @@ sel.plot()           # CI widths across combinations
 sel.plot_estimates() # ATE, strata (tau_E0, delta_1) and population
                      # (tau_E, delta) parameters with CIs, one panel
                      # each; panels=False overlays them in one plot
+sel.plot_distance()  # the same parameters minus the ATE, one panel
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
 
@@ -458,7 +459,9 @@ and =delta_1= and their population counterparts =tau_E= and =delta=
 for the combinations passing at least =min_pass= gates, one panel
 each or overlaid in one plot with =panels=False= (=ate=False= drops
 the ATE, =population=False= the population parameters, =ci=False= the
-intervals); =sel.fits= keeps the
+intervals); =sel.plot_distance()= draws, with the same options, the
+same parameters minus the ATE of each combination in one panel, with
+intervals from the joint bootstrap replicates of the screening fits; =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
