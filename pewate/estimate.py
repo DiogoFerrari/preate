@@ -2118,6 +2118,8 @@ class select():
           .fit     the refit `ate` object of the best combination
                    (None when refit=False).
           .fits    dict {(Z tuple, V tuple): screening ate} if kept.
+          .tidy()  the table as a tidy tibble; tidy(long=True) has one
+                   row per combination and parameter.
           .summary()  print the ranked table.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
@@ -2344,6 +2346,41 @@ class select():
         return tp.tibble(df)
 
     # -----------------------------------------------------------------
+    def tidy(self, long=False):
+        '''
+        Tidy tibble of the ranked combinations.
+
+        long=False  one row per combination: rank, Z, V, pass_all,
+                    n_pass (number of gates passed), width, the
+                    estimates, SEs and widths of pi, ate, tau_E0,
+                    delta_1 and Delta_10, the gate metrics, one
+                    ok_<gate> flag per active gate and error (the same
+                    as `table`).
+        long=True   one row per combination and parameter: rank, Z, V,
+                    pass_all, n_pass, n_gates, width, parameter,
+                    estimate, se, ci_width.
+        '''
+        if not long:
+            return self.table
+        df = self.table.to_polars()
+        ids = ['rank', 'Z', 'V', 'pass_all', 'n_pass', 'width']
+        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        parts = []
+        for k in params:
+            parts.append(df.select(
+                ids + [pl.lit(k).alias('parameter'),
+                       pl.col(k).alias('estimate'),
+                       pl.col(k + '_se').alias('se'),
+                       pl.col(k + '_width').alias('ci_width')]))
+        out = (pl.concat(parts)
+               .with_columns(n_gates=pl.lit(len(self.active_gates)))
+               .select(ids[:5] + ['n_gates', 'width', 'parameter',
+                                  'estimate', 'se', 'ci_width'])
+               .sort(['rank', pl.col('parameter')
+                      .replace_strict({k: i for i, k in enumerate(params)},
+                                      return_dtype=pl.Int64)]))
+        return tp.tibble(out)
+
     def summary(self, n=10, verbose=False):
         '''
         Print the ranked combinations.

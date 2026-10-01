@@ -441,9 +441,11 @@ interval endpoint is 0 at moderate sample sizes. Set
 =gates=dict(rv_positive=True)= or =gates=dict(min_k=1)= to require
 them.
 
-=sel.table= holds every combination with its estimates, SEs, widths,
-gate metrics and flags, rank, and the error message of combinations
-that could not be fit; =sel.fits= keeps the screening fits. Note that
+=sel.table= (also =sel.tidy()=) holds every combination with its
+estimates, SEs, widths, gate metrics and flags, the number of gates
+passed (=n_pass=), rank, and the error message of combinations that
+could not be fit; =sel.tidy(long=True)= has one row per combination
+and parameter; =sel.fits= keeps the screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
 specification chosen from the data.
