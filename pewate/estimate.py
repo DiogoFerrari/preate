@@ -2254,7 +2254,8 @@ class select():
         if fit is None:
             row.update({m: np.nan for m in metrics})
             for p in params:
-                row[p] = row[p + '_se'] = row[p + '_width'] = np.nan
+                for sfx in ('', '_se', '_low', '_high', '_width'):
+                    row[p + sfx] = np.nan
             row['width'] = np.nan
             row.update({f'ok_{k}': False for k in gates})
             row['error'] = err
@@ -2267,6 +2268,8 @@ class select():
         for p in params:
             row[p] = est[p]['estimate']
             row[p + '_se'] = est[p]['se']
+            row[p + '_low'] = est[p]['low']
+            row[p + '_high'] = est[p]['high']
             row[p + '_width'] = 2 * z * est[p]['se']
         widths = np.array([row[t + '_width'] for t in self.target])
         row['width'] = (float(widths.sum()) if self.criterion == 'sum'
@@ -2352,14 +2355,16 @@ class select():
 
         long=False  one row per combination: rank, Z and V (lists of
                     column names; [''] for no V), pass_all,
-                    n_pass (number of gates passed), width, the
-                    estimates, SEs and widths of pi, ate, tau_E0,
-                    delta_1 and Delta_10, the gate metrics, one
-                    ok_<gate> flag per active gate and error (the same
-                    as `table`).
+                    n_pass (number of gates passed), width, and for
+                    each of pi, ate, tau_E0, delta_1 and Delta_10 the
+                    estimate, _se, _low, _high (the interval of the
+                    screening fit, under ci_method) and _width (2 z se,
+                    the ranking width), the gate metrics, one ok_<gate>
+                    flag per active gate and error (the same as
+                    `table`).
         long=True   one row per combination and parameter: rank, Z, V,
                     pass_all, n_pass, n_gates, width, parameter,
-                    estimate, se, ci_width.
+                    estimate, se, low, high, ci_width.
         '''
         if not long:
             return self.table
@@ -2372,11 +2377,14 @@ class select():
                 ids + [pl.lit(k).alias('parameter'),
                        pl.col(k).alias('estimate'),
                        pl.col(k + '_se').alias('se'),
+                       pl.col(k + '_low').alias('low'),
+                       pl.col(k + '_high').alias('high'),
                        pl.col(k + '_width').alias('ci_width')]))
         out = (pl.concat(parts)
                .with_columns(n_gates=pl.lit(len(self.active_gates)))
                .select(ids[:5] + ['n_gates', 'width', 'parameter',
-                                  'estimate', 'se', 'ci_width'])
+                                  'estimate', 'se', 'low', 'high',
+                                  'ci_width'])
                .sort(['rank', pl.col('parameter')
                       .replace_strict({k: i for i, k in enumerate(params)},
                                       return_dtype=pl.Int64)]))
@@ -2534,7 +2542,9 @@ class select():
             ('gates', 'codes of the active gates passed; * = all passed'),
         ]
         extra = [
-            ('.table only', 'pi, ate, Delta_10 and their _se / _width; n_Z, '
+            ('.table only', 'pi, ate, Delta_10 and, for every parameter, '
+                            '_se, _low, _high (interval of the screening '
+                            'fit) and _width (2 z se); n_Z, '
                             'n_V; K, M (Z levels, V cells); nobs, nobs_pre '
                             '(units in used cells); trimmed (weight share '
                             'trimmed for lack of leverage); dropped (share '
