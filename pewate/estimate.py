@@ -2488,7 +2488,12 @@ class select():
         _tight(ax.figure)
         return ax
 
-    def plot_estimates(self, min_pass=5, n=None, ate=True,
+    @staticmethod
+    def _shown(shown, total):
+        '''Title note when only the first `shown` of `total` are drawn.'''
+        return f" (first {shown} of {total} shown)" if shown < total else ""
+
+    def plot_estimates(self, min_pass=5, n=10, ate=True,
                        parameters=('tau_E0', 'delta_1'), population=False,
                        ci=True, panels=True, axes=None, annotate=True):
         '''
@@ -2507,8 +2512,9 @@ class select():
         min_pass    keep the combinations that pass at least this many
                     gates (default 5, capped at the number of active
                     gates, so the default keeps those passing all).
-        n           at most this many top-ranked combinations (None
-                    for all that qualify).
+        n           at most this many top-ranked combinations (default
+                    10; None for all that qualify). The title says
+                    when only the first n of those qualifying are shown.
         ate         include the ATE, first (default True).
         parameters  parameters after the ATE (default the strata
                     parameters tau_E0 and delta_1); any of pi, ate,
@@ -2545,6 +2551,7 @@ class select():
               .filter((pl.col('n_pass') >= min_pass)
                       & pl.all_horizontal([pl.col(k).is_finite()
                                            for k in params])))
+        total = df.height
         if n is not None:
             df = df.head(n)
         if df.height == 0:
@@ -2558,7 +2565,8 @@ class select():
         markers = ['o', 's', 'D', '^', 'v']
         labels = [f"{self._lab(r['Z'])} | {self._lab(r['V'])}" for r in rows]
         title = (f"Estimates by (Z, V); combinations passing >= {min_pass} "
-                 "gates; filled: all gates passed; right: gates passed")
+                 f"gates{self._shown(len(rows), total)}; filled: all gates "
+                 "passed; right: gates passed")
 
         def draw(ax, k, yk, color, marker, label=None):
             for yi, r in zip(yk, rows):
@@ -2675,6 +2683,7 @@ class select():
                       & pl.col('ate').is_finite()
                       & pl.all_horizontal([pl.col(k).is_finite()
                                            for k in params])))
+        total = df.height
         if n is not None:
             df = df.head(n)
         if df.height == 0:
@@ -2748,12 +2757,12 @@ class select():
                         va='center', fontsize=8, color='0.3', clip_on=False)
         ax.figure.suptitle(
             f"Absolute distance from the ATE by (Z, V); combinations passing >= "
-            f"{min_pass} gates; filled: all gates passed; right: gates "
-            "passed", fontsize=9)
+            f"{min_pass} gates{self._shown(len(rows), total)}; filled: all "
+            "gates passed; right: gates passed", fontsize=9)
         _tight(ax.figure)
         return ax
 
-    def plot_summary(self, min_pass=5, n=None, width=13):
+    def plot_summary(self, min_pass=5, n=10, width=13):
         '''
         The default `plot_estimates` panels (ATE, tau_E0, delta_1 with
         intervals) followed by the default `plot_distance` panel
@@ -2772,7 +2781,8 @@ class select():
                                                 len(self.active_gates)))
                       & pl.all_horizontal([pl.col(k).is_finite()
                                            for k in est])))
-        nrows = df.height if n is None else min(n, df.height)
+        total = df.height
+        nrows = total if n is None else min(n, total)
         _, axes = plt.subplots(1, 4, sharey=True,
                                figsize=(width, .35 * max(nrows, 1) + 1.5))
         self.plot_estimates(min_pass=min_pass, n=n, axes=axes[:3],
@@ -2784,8 +2794,9 @@ class select():
         fig = axes[0].figure
         fig.suptitle(
             f"Estimates and distance from the ATE by (Z, V); combinations "
-            f"passing >= {min(min_pass, len(self.active_gates))} gates; "
-            "filled: all gates passed; right: gates passed", fontsize=9)
+            f"passing >= {min(min_pass, len(self.active_gates))} gates"
+            f"{self._shown(nrows, total)}; filled: all gates passed; right: "
+            "gates passed", fontsize=9)
         _tight(fig)
         return axes
 
