@@ -159,6 +159,11 @@ MAIN_PARAMETERS = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10',
                    'tau_E_unc', 'delta_unc', 'Delta_unc']
 # population parameters (weights p(v); add pre-exposure mean independence)
 POPULATION_PARAMETERS = ['tau_E', 'delta', 'Delta']
+# TeX labels of the parameters for plots
+PARAMETER_TEX = {'pi': r'$\pi$', 'ate': r'ATE $\tau$',
+                 'tau_E0': r'$\tau_0^E$', 'delta_1': r'$\delta_1$',
+                 'Delta_10': r'$\Delta_{10}$', 'tau_E': r'$\tau^E$',
+                 'delta': r'$\delta$', 'Delta': r'$\Delta$'}
 # parameters with a pooled sharp bound in fit.estimates -> key prefix
 BOUNDED_PARAMETERS = {'tau_E0': 'bound_tau_E0', 'delta_1': 'bound_delta_1',
                       'Delta_10': 'bound_Delta_10',
@@ -2123,6 +2128,8 @@ class select():
                    row per combination and parameter.
           .summary()  print the ranked table.
           .plot()  compare the interval widths across combinations.
+          .plot_estimates()  estimates and intervals of the strata
+                   parameters across combinations, one panel each.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
             if k in options:
@@ -2254,7 +2261,8 @@ class select():
         if fit is None:
             row.update({m: np.nan for m in metrics})
             for p in params:
-                row[p] = row[p + '_se'] = row[p + '_width'] = np.nan
+                for sfx in ('', '_se', '_low', '_high', '_width'):
+                    row[p + sfx] = np.nan
             row['width'] = np.nan
             row.update({f'ok_{k}': False for k in gates})
             row['error'] = err
@@ -2267,6 +2275,8 @@ class select():
         for p in params:
             row[p] = est[p]['estimate']
             row[p + '_se'] = est[p]['se']
+            row[p + '_low'] = est[p]['low']
+            row[p + '_high'] = est[p]['high']
             row[p + '_width'] = 2 * z * est[p]['se']
         widths = np.array([row[t + '_width'] for t in self.target])
         row['width'] = (float(widths.sum()) if self.criterion == 'sum'
@@ -2352,14 +2362,16 @@ class select():
 
         long=False  one row per combination: rank, Z and V (lists of
                     column names; [''] for no V), pass_all,
-                    n_pass (number of gates passed), width, the
-                    estimates, SEs and widths of pi, ate, tau_E0,
-                    delta_1 and Delta_10, the gate metrics, one
-                    ok_<gate> flag per active gate and error (the same
-                    as `table`).
+                    n_pass (number of gates passed), width, and for
+                    each of pi, ate, tau_E0, delta_1 and Delta_10 the
+                    estimate, _se, _low, _high (the interval of the
+                    screening fit, under ci_method) and _width (2 z se,
+                    the ranking width), the gate metrics, one ok_<gate>
+                    flag per active gate and error (the same as
+                    `table`).
         long=True   one row per combination and parameter: rank, Z, V,
                     pass_all, n_pass, n_gates, width, parameter,
-                    estimate, se, ci_width.
+                    estimate, se, ci_low, ci_high, ci_width.
         '''
         if not long:
             return self.table
@@ -2372,11 +2384,14 @@ class select():
                 ids + [pl.lit(k).alias('parameter'),
                        pl.col(k).alias('estimate'),
                        pl.col(k + '_se').alias('se'),
+                       pl.col(k + '_low').alias('ci_low'),
+                       pl.col(k + '_high').alias('ci_high'),
                        pl.col(k + '_width').alias('ci_width')]))
         out = (pl.concat(parts)
                .with_columns(n_gates=pl.lit(len(self.active_gates)))
                .select(ids[:5] + ['n_gates', 'width', 'parameter',
-                                  'estimate', 'se', 'ci_width'])
+                                  'estimate', 'se', 'ci_low', 'ci_high',
+                                  'ci_width'])
                .sort(['rank', pl.col('parameter')
                       .replace_strict({k: i for i, k in enumerate(params)},
                                       return_dtype=pl.Int64)]))
@@ -2440,7 +2455,91 @@ class select():
                      "right: gates passed", fontsize=9)
         ax.legend(fontsize=8, loc='upper right')
         ax.grid(axis='x', linewidth=.3)
+        ax.figure.tight_layout()
         return ax
+
+    def plot_estimates(self, min_pass=5, n=None, ate=True,
+                       parameters=('tau_E0', 'delta_1'), axes=None):
+        '''
+        Estimates and confidence intervals of the strata parameters
+        across combinations, one panel per parameter.
+
+        The (Z, V) combinations are the categories of the y axis
+        (labelled "Z | V", best at the top); each panel shows the
+        estimate of one parameter with its interval from the
+        screening fit (under ci_method). Filled markers: every gate
+        passed; hollow: some gate failed. The number of gates passed
+        is printed at the right of the last panel.
+
+        min_pass    keep the combinations that pass at least this many
+                    gates (default 5, capped at the number of active
+                    gates, so the default keeps those passing all).
+        n           at most this many top-ranked combinations (None
+                    for all that qualify).
+        ate         add a first panel with the ATE (default True).
+        parameters  one panel per parameter after the ATE (default
+                    tau_E0 and delta_1); any of pi, ate, tau_E0,
+                    delta_1, Delta_10.
+        axes        sequence of matplotlib Axes, one per panel
+                    (default: a new figure with the panels side by
+                    side, sharing the y axis).
+
+        Returns the array of Axes.
+        '''
+        import matplotlib.pyplot as plt
+        params = _as_list(parameters)
+        if ate:
+            params = ['ate'] + [k for k in params if k != 'ate']
+        min_pass = min(min_pass, len(self.active_gates))
+        df = (self.table.to_polars()
+              .filter((pl.col('n_pass') >= min_pass)
+                      & pl.all_horizontal([pl.col(k).is_finite()
+                                           for k in params])))
+        if n is not None:
+            df = df.head(n)
+        if df.height == 0:
+            raise ValueError(f"No combination with finite estimates passes "
+                             f"{min_pass} gates")
+        rows = list(df.iter_rows(named=True))
+        y = np.arange(len(rows))[::-1]
+        if axes is None:
+            _, axes = plt.subplots(1, len(params), sharey=True,
+                                   figsize=(4 * len(params) + 1,
+                                            .35 * len(rows) + 1.5))
+        axes = np.atleast_1d(axes)
+        if len(axes) != len(params):
+            raise ValueError("axes must have one Axes per parameter")
+        ng = len(self.active_gates)
+        ci = int(self.options.get('ci', .95) * 100)
+        color = 'C0'
+        for ax, k in zip(axes, params):
+            for yi, r in zip(y, rows):
+                lo, hi = r[k + '_low'], r[k + '_high']
+                if np.isfinite(lo) and np.isfinite(hi):
+                    ax.plot([lo, hi], [yi, yi], color=color, linewidth=1.2,
+                            zorder=2)
+                ax.plot(r[k], yi, marker='o', markersize=5, zorder=3,
+                        color=color,
+                        markerfacecolor=color if r['pass_all'] else 'white')
+            ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
+            ax.set_title(PARAMETER_TEX.get(k, k), fontsize=11)
+            ax.set_xlabel(f"estimate and {ci}% CI")
+            ax.grid(axis='x', linewidth=.3)
+        axes[0].set_yticks(y)
+        axes[0].set_yticklabels([f"{self._lab(r['Z'])} | {self._lab(r['V'])}"
+                                 for r in rows], fontsize=8)
+        axes[0].set_ylim(-1, len(rows))
+        last = axes[-1]
+        xmin, xmax = last.get_xlim()
+        for yi, r in zip(y, rows):
+            last.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
+                      va='center', fontsize=8, color='0.3', clip_on=False)
+        fig = axes[0].figure
+        fig.suptitle(
+            f"Estimates by (Z, V); combinations passing >= {min_pass} gates; "
+            "filled: all gates passed; right: gates passed", fontsize=9)
+        fig.tight_layout()
+        return axes
 
     def summary(self, n=10, verbose=False):
         '''
@@ -2533,7 +2632,9 @@ class select():
             ('gates', 'codes of the active gates passed; * = all passed'),
         ]
         extra = [
-            ('.table only', 'pi, ate, Delta_10 and their _se / _width; n_Z, '
+            ('.table only', 'pi, ate, Delta_10 and, for every parameter, '
+                            '_se, _low, _high (interval of the screening '
+                            'fit) and _width (2 z se); n_Z, '
                             'n_V; K, M (Z levels, V cells); nobs, nobs_pre '
                             '(units in used cells); trimmed (weight share '
                             'trimmed for lack of leverage); dropped (share '
