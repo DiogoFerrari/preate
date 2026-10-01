@@ -2023,6 +2023,23 @@ _GATE_CODES = [('linearity', 'L'), ('R_pool', 'R'), ('trimmed', 'T'),
                ('benchmark', 'K')]
 
 
+def _tight(fig):
+    '''Tight layout now and at every later draw (resizes, show).
+    tight_layout() leaves a placeholder engine, so the persistent
+    engine is set afterwards. A figure the user gave another layout
+    engine (e.g. constrained) is left alone.'''
+    get = getattr(fig, 'get_layout_engine', None)
+    engine = get() if get else None
+    if engine is not None and type(engine).__name__ not in (
+            'PlaceHolderLayoutEngine', 'TightLayoutEngine'):
+        return
+    fig.tight_layout()
+    try:
+        fig.set_layout_engine('tight')
+    except (RuntimeError, AttributeError):   # old matplotlib
+        pass
+
+
 def _subsets(items, lo, hi):
     from itertools import combinations
     hi = len(items) if hi is None else min(hi, len(items))
@@ -2455,7 +2472,7 @@ class select():
                      "right: gates passed", fontsize=9)
         ax.legend(fontsize=8, loc='upper right')
         ax.grid(axis='x', linewidth=.3)
-        ax.figure.tight_layout()
+        _tight(ax.figure)
         return ax
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
@@ -2555,7 +2572,7 @@ class select():
             ax.legend(fontsize=9, loc='best')
             annotate(ax)
             ax.figure.suptitle(title, fontsize=9)
-            ax.figure.tight_layout()
+            _tight(ax.figure)
             return ax
 
         if axes is None:
@@ -2577,7 +2594,7 @@ class select():
         annotate(axes[-1])
         fig = axes[0].figure
         fig.suptitle(title, fontsize=9)
-        fig.tight_layout()
+        _tight(fig)
         return axes
 
     def summary(self, n=10, verbose=False):
