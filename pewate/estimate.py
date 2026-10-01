@@ -2157,6 +2157,8 @@ class select():
           .plot_distance()  absolute distance of the strata (and
                    population) parameters from the ATE across
                    combinations.
+          .plot_summary()  the default plot_estimates panels plus the
+                   default plot_distance panel.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
             if k in options:
@@ -2488,7 +2490,7 @@ class select():
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
                        parameters=('tau_E0', 'delta_1'), population=False,
-                       ci=True, panels=True, axes=None):
+                       ci=True, panels=True, axes=None, annotate=True):
         '''
         Estimates and confidence intervals of the strata parameters
         across combinations.
@@ -2523,6 +2525,7 @@ class select():
         axes        matplotlib Axes to draw on: one Axes when
                     panels=False, a sequence with one Axes per
                     parameter when panels=True (default: a new figure).
+        annotate    print the gates passed at the right (default True).
 
         Returns the array of Axes (panels=True) or the Axes.
         '''
@@ -2570,7 +2573,9 @@ class select():
                 ax.plot([], [], marker=marker, color=color, linestyle='none',
                         label=label)
 
-        def annotate(ax):
+        def gates_passed(ax):
+            if not annotate:
+                return
             xmin, xmax = ax.get_xlim()
             for yi, r in zip(y, rows):
                 ax.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
@@ -2595,7 +2600,7 @@ class select():
             ax.set_xlabel(xlabel)
             ax.grid(axis='x', linewidth=.3)
             ax.legend(fontsize=9, loc='best')
-            annotate(ax)
+            gates_passed(ax)
             ax.figure.suptitle(title, fontsize=9)
             _tight(ax.figure)
             return ax
@@ -2616,7 +2621,7 @@ class select():
         axes[0].set_yticks(y)
         axes[0].set_yticklabels(labels, fontsize=8)
         axes[0].set_ylim(-1, len(rows))
-        annotate(axes[-1])
+        gates_passed(axes[-1])
         fig = axes[0].figure
         fig.suptitle(title, fontsize=9)
         _tight(fig)
@@ -2624,7 +2629,7 @@ class select():
 
     def plot_distance(self, min_pass=5, n=None,
                       parameters=('tau_E0', 'delta_1'), population=False,
-                      ci=False, ax=None):
+                      ci=False, ax=None, annotate=True):
         '''
         Absolute distance of the strata and the population parameters
         from the ATE across combinations, in one panel.
@@ -2651,6 +2656,7 @@ class select():
                     otherwise only the points are drawn, with a
                     warning.
         ax          matplotlib Axes to draw on (default: a new figure).
+        annotate    print the gates passed at the right (default True).
 
         Returns the Axes.
         '''
@@ -2735,16 +2741,53 @@ class select():
                       + (f" and {int(level * 100)}% CI" if ci else ""))
         ax.grid(axis='x', linewidth=.3)
         ax.legend(fontsize=9, loc='best')
-        xmin, xmax = ax.get_xlim()
-        for yi, r in zip(y, rows):
-            ax.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
-                    va='center', fontsize=8, color='0.3', clip_on=False)
+        if annotate:
+            xmin, xmax = ax.get_xlim()
+            for yi, r in zip(y, rows):
+                ax.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
+                        va='center', fontsize=8, color='0.3', clip_on=False)
         ax.figure.suptitle(
             f"Absolute distance from the ATE by (Z, V); combinations passing >= "
             f"{min_pass} gates; filled: all gates passed; right: gates "
             "passed", fontsize=9)
         _tight(ax.figure)
         return ax
+
+    def plot_summary(self, min_pass=5, n=None, width=13):
+        '''
+        The default `plot_estimates` panels (ATE, tau_E0, delta_1 with
+        intervals) followed by the default `plot_distance` panel
+        (|tau_E0 - ATE| and |delta_1 - ATE|), sharing the y axis.
+
+        min_pass, n  as in `plot_estimates`.
+        width        figure width in inches (default 13, the width of
+                     the three-panel `plot_estimates`).
+
+        Returns the array of the four Axes.
+        '''
+        import matplotlib.pyplot as plt
+        est = ['ate', 'tau_E0', 'delta_1']
+        df = (self.table.to_polars()
+              .filter((pl.col('n_pass') >= min(min_pass,
+                                                len(self.active_gates)))
+                      & pl.all_horizontal([pl.col(k).is_finite()
+                                           for k in est])))
+        nrows = df.height if n is None else min(n, df.height)
+        _, axes = plt.subplots(1, 4, sharey=True,
+                               figsize=(width, .35 * max(nrows, 1) + 1.5))
+        self.plot_estimates(min_pass=min_pass, n=n, axes=axes[:3],
+                            annotate=False)
+        self.plot_distance(min_pass=min_pass, n=n, ax=axes[3])
+        axes[3].set_title('distance from ATE', fontsize=11)
+        axes[3].set_xlabel('|estimate - ATE|')
+        axes[3].legend(fontsize=8, loc='best')
+        fig = axes[0].figure
+        fig.suptitle(
+            f"Estimates and distance from the ATE by (Z, V); combinations "
+            f"passing >= {min(min_pass, len(self.active_gates))} gates; "
+            "filled: all gates passed; right: gates passed", fontsize=9)
+        _tight(fig)
+        return axes
 
     def summary(self, n=10, verbose=False):
         '''

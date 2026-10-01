@@ -404,6 +404,7 @@ sel.plot_estimates() # ATE, tau_E0 and delta_1 with CIs, one panel
                      # each; population=True adds tau_E and delta;
                      # panels=False overlays them in one plot
 sel.plot_distance()  # |tau_E0 - ATE| and |delta_1 - ATE|, one panel
+sel.plot_summary()   # the three estimate panels plus the distance panel
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
 
@@ -462,7 +463,9 @@ population counterparts =tau_E= and =delta=, =ci=False= drops the
 intervals); =sel.plot_distance()= draws, with the same options, the
 absolute distance of the strata parameters from the ATE of each
 combination in one panel (=ci=True= adds intervals from the joint
-bootstrap replicates of the screening fits); =sel.fits= keeps the
+bootstrap replicates of the screening fits); =sel.plot_summary()=
+puts the default three estimate panels and the distance panel in one
+figure; =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
