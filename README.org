@@ -400,6 +400,7 @@ sel.summary()        # ranked table of the combinations
                      # verbose=True explains the columns and gates
 sel.best             # {'Z': [...], 'V': [...]}
 sel.plot()           # CI widths across combinations
+sel.plot_estimates() # estimates and CIs, one panel per strata parameter
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
 
@@ -448,7 +449,10 @@ passed (=n_pass=), rank, and the error message of combinations that
 could not be fit; =Z= and =V= are list columns of variable names
 (=[""]= for no =V=). =sel.tidy(long=True)= has one row per
 combination and parameter; =sel.plot()= draws the interval widths of
-the top combinations; =sel.fits= keeps the screening fits. Note that
+the top combinations and =sel.plot_estimates(min_pass=3)= the
+estimates and intervals of =tau_E0= and =delta_1= for the
+combinations passing at least =min_pass= gates; =sel.fits= keeps the
+screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
 specification chosen from the data.

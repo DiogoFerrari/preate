@@ -2123,6 +2123,8 @@ class select():
                    row per combination and parameter.
           .summary()  print the ranked table.
           .plot()  compare the interval widths across combinations.
+          .plot_estimates()  estimates and intervals of the strata
+                   parameters across combinations, one panel each.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
             if k in options:
@@ -2450,6 +2452,87 @@ class select():
         ax.grid(axis='x', linewidth=.3)
         ax.figure.tight_layout()
         return ax
+
+    def plot_estimates(self, min_pass=3, n=None,
+                       parameters=('tau_E0', 'delta_1'), axes=None):
+        '''
+        Estimates and confidence intervals of the strata parameters
+        across combinations, one panel per parameter.
+
+        The (Z, V) combinations are the categories of the y axis
+        (labelled "Z | V", best at the top); each panel shows the
+        estimate of one parameter with its interval from the
+        screening fit (under ci_method). Filled markers: every gate
+        passed; hollow: some gate failed. The number of gates passed
+        is printed at the right of the last panel.
+
+        min_pass    keep the combinations that pass at least this many
+                    gates (default 3).
+        n           at most this many top-ranked combinations (None
+                    for all that qualify).
+        parameters  one panel per parameter (default tau_E0 and
+                    delta_1); any of pi, ate, tau_E0, delta_1, Delta_10.
+        axes        sequence of matplotlib Axes, one per parameter
+                    (default: a new figure with the panels side by
+                    side, sharing the y axis).
+
+        Returns the array of Axes.
+        '''
+        import matplotlib.pyplot as plt
+        params = _as_list(parameters)
+        df = (self.table.to_polars()
+              .filter((pl.col('n_pass') >= min_pass)
+                      & pl.all_horizontal([pl.col(k).is_finite()
+                                           for k in params])))
+        if n is not None:
+            df = df.head(n)
+        if df.height == 0:
+            raise ValueError(f"No combination with finite estimates passes "
+                             f"{min_pass} gates")
+        rows = list(df.iter_rows(named=True))
+        y = np.arange(len(rows))[::-1]
+        if axes is None:
+            _, axes = plt.subplots(1, len(params), sharey=True,
+                                   figsize=(4 * len(params) + 1,
+                                            .35 * len(rows) + 1.5))
+        axes = np.atleast_1d(axes)
+        if len(axes) != len(params):
+            raise ValueError("axes must have one Axes per parameter")
+        ng = len(self.active_gates)
+        ci = int(self.options.get('ci', .95) * 100)
+        color = 'C0'
+        for ax, k in zip(axes, params):
+            for yi, r in zip(y, rows):
+                lo, hi = r[k + '_low'], r[k + '_high']
+                if np.isfinite(lo) and np.isfinite(hi):
+                    ax.plot([lo, hi], [yi, yi], color=color, linewidth=1.2,
+                            zorder=2)
+                ax.plot(r[k], yi, marker='o', markersize=5, zorder=3,
+                        color=color,
+                        markerfacecolor=color if r['pass_all'] else 'white')
+            ax.axvline(0, color='0.5', linewidth=.8, linestyle='--', zorder=1)
+            ax.set_title(k, fontsize=10)
+            ax.set_xlabel(f"estimate and {ci}% CI")
+            ax.grid(axis='x', linewidth=.3)
+        axes[0].set_yticks(y)
+        axes[0].set_yticklabels([f"{self._lab(r['Z'])} | {self._lab(r['V'])}"
+                                 for r in rows], fontsize=8)
+        axes[0].set_ylim(-1, len(rows))
+        last = axes[-1]
+        xmin, xmax = last.get_xlim()
+        for yi, r in zip(y, rows):
+            last.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
+                      va='center', fontsize=8, color='0.3', clip_on=False)
+        fig = axes[0].figure
+        fig.tight_layout()
+        h = fig.get_figheight()
+        top = fig.subplotpars.top - .3 / h       # inches to fraction
+        fig.subplots_adjust(top=top)
+        fig.suptitle(
+            f"Estimates by (Z, V); combinations passing >= {min_pass} gates; "
+            "filled: all gates passed; right: gates passed",
+            fontsize=9, y=top + .45 / h)
+        return axes
 
     def summary(self, n=10, verbose=False):
         '''
