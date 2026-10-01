@@ -1907,8 +1907,9 @@ class sensitivity():
             s += ['(raw = with the sampling noise of pi_hat and tau_hat, an',
                   ' upper bound; worst-case V rows in .robustness)']
         bench = self.benchmarks.to_polars()
+        gap = [''] if s else []        # no leading blank when strata=False
         if bench.height == 0:
-            s += ['', 'Benchmark: no V variables']
+            s += [*gap, 'Benchmark: no V variables']
             if population:
                 s += ['', *self._population_lines(rule)]
             return s
@@ -1920,7 +1921,7 @@ class sensitivity():
         if population:
             head += '  k_tau_E  k_delta  k_Delta'
         wide = '-' * max(len(rule), len(head))
-        s += ['', 'Benchmark: spread of the fitted effect modification by V, '
+        s += [*gap, 'Benchmark: spread of the fitted effect modification by V, '
               'sigma_V,',
               'and k = RV / sigma_V (tau_E0 and Delta_10 against the spread '
               'of tau_E0(v),',
