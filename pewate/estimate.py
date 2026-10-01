@@ -140,6 +140,7 @@ Example
 '''
 
 import inspect
+import textwrap
 import warnings
 
 import numpy as np
@@ -2334,14 +2335,17 @@ class select():
         return tp.tibble(df)
 
     # -----------------------------------------------------------------
-    def summary(self, n=10):
+    def summary(self, n=10, verbose=False):
         '''
         Print the ranked combinations.
 
-        n  number of rows to print (None for all). The `gates` column
-           lists the codes of the active gates passed: L linearity, R
-           pooled reliability, T trimmed share, S support, B bounds, V
-           robustness values > 0, K benchmark ratio.
+        n        number of rows to print (None for all). The `gates`
+                 column lists the codes of the active gates passed: L
+                 linearity, R pooled reliability, T trimmed share, S
+                 support, B bounds, V robustness values > 0, K
+                 benchmark ratio.
+        verbose  also print, as a footnote, the meaning of every
+                 column of the table and of the gates in use.
         '''
         df = self.table.to_polars()
         rows = df.iter_rows(named=True)
@@ -2385,5 +2389,71 @@ class select():
             s.append(f"... {tot - len(shown)} more rows in .table")
         s.append("gates: " + ", ".join(f"{c} {legend[c]}" for _, c in active)
                  + "; * all passed")
+        if verbose:
+            s += ['', 'Columns', rule] + self._column_notes()
+            s += ['', 'Gates (a metric that cannot be computed does not '
+                  'fail; no finite estimate fails every gate)', rule]
+            s += self._gate_notes(active)
         s.append('=' * 100)
         print('\n'.join(s))
+
+    def _column_notes(self):
+        ci = int(self.options.get('ci', .95) * 100)
+        tg = ', '.join(self.target)
+        notes = [
+            ('rank', 'position in the ranking: all gates passed first, then '
+                     'number of gates passed, then width'),
+            ('Z', 'pre-exposure predictors of the combination (joined by +)'),
+            ('V', 'adjustment variables of the combination; none = '
+                  'unconditional analysis'),
+            ('width', f'{self.criterion} of the {ci}% CI widths of {tg}, '
+                      'computed as 2 z se from the screening bootstrap SE '
+                      '(the main criterion; smaller is better)'),
+            ('tau_E0 (se)', 'first-exposure effect among the not pre-exposed, '
+                            'with its bootstrap SE'),
+            ('delta_1 (se)', 're-exposure premium among the pre-exposed, '
+                             'with its bootstrap SE'),
+            ('R_pool', 'pooled reliability of pi_hat: share of its spread '
+                       'across Z levels that is not sampling noise'),
+            ('p_lin', 'p-value of the global linearity (falsification) test '
+                      'of the within-V line'),
+            ('RV_t, RV_d', 'robustness values of tau_E0 and delta_1 (pooled '
+                           'line): the smallest separability violation, in '
+                           'outcome units, that brings the estimate to 0'),
+            ('gates', 'codes of the active gates passed; * = all passed'),
+        ]
+        extra = [
+            ('.table only', 'pi, ate, Delta_10 and their _se / _width; n_Z, '
+                            'n_V; K, M (Z levels, V cells); nobs, nobs_pre '
+                            '(units in used cells); trimmed (weight share '
+                            'trimmed for lack of leverage); dropped (share '
+                            'of experimental units in dropped cells); '
+                            'rows_outside_I (V rows whose target interval is '
+                            'disjoint from the bootstrap range of the bounds '
+                            'intersection); RV_Delta_10; k_tau_E0, k_delta_1 '
+                            '(RV / spread of the strongest V modifier); '
+                            'ok_<gate>; n_pass; pass_all; error'),
+        ]
+        return [textwrap.fill(v, width=100, initial_indent=f"{k:<13} ",
+                              subsequent_indent=' ' * 14)
+                for k, v in notes + extra]
+
+    def _gate_notes(self, active):
+        g = self.gates
+        text = dict(
+            linearity=f"L: global linearity p-value >= {g['linearity_alpha']}",
+            R_pool=f"R: pooled reliability of pi_hat >= {g['R_pool']} "
+                   "(below it the intervals may undercover and widths are "
+                   "not comparable)",
+            trimmed=f"T: weight share trimmed for lack of leverage <= "
+                    f"{g['max_trimmed']} (tau_E0 and delta_1)",
+            support=f"S: share of experimental units in dropped cells <= "
+                    f"{g['max_dropped']}",
+            bounds="B: no retained V row whose tau_E0(v) or delta_1(v) "
+                   "interval is disjoint from the bootstrap range of its "
+                   "sharp-bounds intersection",
+            sensitivity="V: the pooled robustness values of the targets "
+                        "are > 0",
+            benchmark=f"K: benchmark ratios k of the targets >= {g['min_k']}")
+        return [textwrap.fill(text[name], width=100,
+                              subsequent_indent='   ') for name, _ in active]

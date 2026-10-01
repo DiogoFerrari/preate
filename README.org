@@ -157,7 +157,71 @@ Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
   delta_1=) with its interval and in =gamma= units, flagging a
   conclusion as fragile when =RV < |gamma_between|=.
   =fit.sensitivity.summary()= prints this block alone, with the same
-  =population= switch.
+  =population= switch. For the fit above:
+
+#+begin_example
+Sensitivity: robustness values of the pooled line
+--------------------------------------------------------------
+conclusion        RV    (raw)      CI               B*
+--------------------------------------------------------------
+tau_E0 = 0     0.1148 (0.2577)  [0.0000, 0.1773]    -0.3622
+delta_1 = 0    0.0915 (0.2523)  [0.0000, 0.1625]     0.1194
+Delta_10 = 0   0.0919 (0.2477)  [0.0000, 0.1618]    -0.1252
+(raw = with the sampling noise of pi_hat and tau_hat, an
+ upper bound; worst-case V rows in .robustness)
+
+Benchmark: spread of the fitted effect modification by V, sigma_V,
+and k = RV / sigma_V (tau_E0 and Delta_10 against the spread of tau_E0(v),
+delta_1 against the spread of delta_1(v); the population k likewise)
+------------------------------------------------------------------------------------------------------
+V             sigma_tau_E0  sigma_delta_1   k_tau_E0  k_delta_1  k_Delta_10  k_tau_E  k_delta  k_Delta
+------------------------------------------------------------------------------------------------------
+partisanship        0.0475         0.1129       2.42       0.81        1.93     7.34     0.80     2.80
+ideology            0.0518         0.0121       2.22       7.58        1.78     6.74     7.43     2.57  *
+(* = benchmark used in .tidy(): ideology)
+
+Sensitivity table (pooled RV and k against the benchmark)
+--------------------------------------------------------------
+conclusion        RV    (raw)      sigma_V      k
+--------------------------------------------------------------
+tau_E0 = 0     0.1148 (0.2577)    0.0518    2.22
+delta_1 = 0    0.0915 (0.2523)    0.0121    7.58
+Delta_10 = 0   0.0919 (0.2477)    0.0518    1.78
+
+Sensitivity: population parameters (selection on gains, gamma)
+--------------------------------------------------------------
+conclusion        RV      CI                 gamma*       k
+--------------------------------------------------------------
+tau_E = 0      0.3490  [0.1621, 0.5446]   -0.3490    6.74
+delta = 0      0.0897  [0.0000, 0.2759]    0.0897    7.43
+Delta = 0      0.1332  [0.0000, 0.3157]   -0.1332    2.57
+(RV = |tau_E| / pi, |delta| / (1 - pi), |Delta| in the gap-neutral direction:
+ the contrast gamma in responsiveness between the pre-exposed and the not,
+ at the same profile, that nulls the conclusion; gamma* its signed value;
+ k = RV / sigma_V against the benchmark; |gamma| <= 2W = 2.0000 for this Y)
+
+Between-cell gap G = population - stratum, and in gamma units
+--------------------------------------------------------------
+conclusion         G      CI                 gamma_between
+--------------------------------------------------------------
+tau_E = 0     -0.0067  [-0.0223, 0.0084]   -0.0131
+delta = 0     -0.0146  [-0.0281, 0.0023]    0.0297
+(G = tau_E - tau_E0, delta - delta_1: selection on gains across the measured
+ profiles, identified; gamma_between = G / pi, -G / (1 - pi); ! = fragile,
+ RV < |gamma_between|: within-profile selection no larger than the one
+ observed across profiles overturns it)
+#+end_example
+
+  The two robustness values are not on the same scale. The stratum
+  =RV= is the SD of the violation of separability across =Z= levels
+  that nulls the conclusion, =sqrt(B*^2 sigma_pi^2 + sigma_e^2)=, and
+  shrinks with the spread =sigma_pi= of =pi_hat= within =V= cells; the
+  population =RV= is a mean difference in responsiveness between the
+  strata, =|tau_E| / pi=, and does not involve =sigma_pi= at all
+  (=RV_pop = RV / sigma_pi= when =sigma_e = 0=). The two answer
+  different questions (is the stratum estimate right; how far is the
+  population target from it if so) and are read side by side, with
+  =k= as the common scale.
 
 Printing the object itself (=print(fit)=, or evaluating =fit= in a
 REPL) gives the default Python representation, as in statsmodels; the
@@ -333,6 +397,7 @@ sel = estimate.select(sim.data, Y='Y', E='E', P='P',
                       V=['partisanship', 'ideology', 'gender'],
                       boot=300, refit_boot=2000, seed=1)
 sel.summary()        # ranked table of the combinations
+                     # verbose=True explains the columns and gates
 sel.best             # {'Z': [...], 'V': [...]}
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
