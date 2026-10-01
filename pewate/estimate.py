@@ -2486,7 +2486,7 @@ class select():
         return ax
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
-                       parameters=('tau_E0', 'delta_1'), population=True,
+                       parameters=('tau_E0', 'delta_1'), population=False,
                        ci=True, panels=True, axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
