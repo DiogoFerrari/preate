@@ -74,7 +74,13 @@ Sensitivity: critical values of the violation slope B, robustness
 values RV (in outcome units) with their raw upper bounds, external
 benchmark k = RV / sigma_V against every measured modifier in V (the
 strongest, or `benchmark`, is the reference), and bias-adjusted
-estimates over a grid of B.
+estimates over a grid of B. For the population parameters the
+analysis is selection on gains (`sensitivity.population`): the
+contrast gamma between the strata at the same profile that nulls each
+conclusion, RV = |tau_E| / pi, |delta| / (1 - pi), |Delta|, with k
+against the same benchmark, the identified between-cell gap G =
+tau_E - tau_E0 (delta - delta_1) in gamma units as internal benchmark
+(fragile when RV < |gamma_between|), and the range bound 2W.
 
 Selection of Z and V (`select`): given candidate lists, every
 admissible (Z subset, V subset) pair is fit with a short bootstrap and
@@ -817,6 +823,32 @@ class ate():
                 x = np.where(ok, out[f'RV_{k}{sfx}'], np.nan)
                 out[f'RV_{k}_worst{sfx}'] = np.nanmin(x) if ok.any() else np.nan
 
+        # population parameters: selection on gains. The sensitivity
+        # parameter is the contrast gamma (tau_E1 - tau_E0, or delta_1 -
+        # delta_0) between the strata at the same profile, in outcome
+        # units: tau_E(gamma) = tau_E + pi gamma, delta(gamma) = delta -
+        # (1 - pi) gamma, Delta(gamma) = Delta - gamma (gap-neutral
+        # direction). RV_pop = |tau_E| / pi, |delta| / (1 - pi), |Delta|
+        # (eq. senspop-rv); the between-cell gap G = tau_E - tau_E0,
+        # delta - delta_1 is the identified analogue, and gamma_between =
+        # G / pi, -G / (1 - pi) its size in gamma units (eq.
+        # senspop-between-gap). The _unc versions are the pivots of _ci.
+        q0 = pib if pib > 0 else np.nan
+        q1 = 1 - pib if pib < 1 else np.nan
+        for sfx in ('', '_unc'):
+            tE, dl = out['tau_E' + sfx], out['delta' + sfx]
+            Dl, t0, d1 = out['Delta' + sfx], out['tau_E0' + sfx], out['delta_1' + sfx]
+            out['RV_pop_tau_E' + sfx] = abs(tE) / q0
+            out['RV_pop_delta' + sfx] = abs(dl) / q1
+            out['RV_pop_Delta' + sfx] = abs(Dl)
+            out['G_tau_E' + sfx] = tE - t0
+            out['G_delta' + sfx] = dl - d1
+            out['gamma_between_tau_E' + sfx] = (tE - t0) / q0
+            out['gamma_between_delta' + sfx] = -(dl - d1) / q1
+        out['gamma_crit_tau_E'] = -out['tau_E'] / q0
+        out['gamma_crit_delta'] = out['delta'] / q1
+        out['gamma_crit_Delta'] = out['Delta']
+
     # ---- sharp bounds -----------------------------------------------
     def _trimmed_means(self, ys, cs, f):
         '''Mean of the lowest and highest fraction f of each (cell, arm).'''
@@ -1369,7 +1401,10 @@ class ate():
             brows.append(dict(variable=var, sigma_tau_E0=s_t, sigma_delta_1=s_d,
                               k_tau_E0=_safe_div(agg['tau_E0']['RV'], s_t),
                               k_delta_1=_safe_div(agg['delta_1']['RV'], s_d),
-                              k_Delta_10=_safe_div(agg['Delta_10']['RV'], s_t)))
+                              k_Delta_10=_safe_div(agg['Delta_10']['RV'], s_t),
+                              k_tau_E=_safe_div(pt['RV_pop_tau_E'], s_t),
+                              k_delta=_safe_div(pt['RV_pop_delta'], s_d),
+                              k_Delta=_safe_div(pt['RV_pop_Delta'], s_t)))
         chosen = self.opts['benchmark']
         if chosen is None and bench:
             chosen = max(bench, key=lambda v: np.nan_to_num(
@@ -1378,14 +1413,15 @@ class ate():
         kv = {r['variable']: r for r in brows}
         if chosen is not None:
             self.benchmark['k'] = {k: float(kv[chosen][f'k_{k}'])
-                                   for k in conclusions}
+                                   for k in [*conclusions, *POPULATION_PARAMETERS]}
         for r in brows:
             r['benchmark'] = r['variable'] == chosen
         benchmarks = tp.tibble(pl.DataFrame(
             brows, schema=dict(variable=pl.Utf8, sigma_tau_E0=pl.Float64,
                                sigma_delta_1=pl.Float64, k_tau_E0=pl.Float64,
                                k_delta_1=pl.Float64, k_Delta_10=pl.Float64,
-                               benchmark=pl.Boolean)))
+                               k_tau_E=pl.Float64, k_delta=pl.Float64,
+                               k_Delta=pl.Float64, benchmark=pl.Boolean)))
 
         # final table: one row per conclusion with the pooled RV, its
         # raw upper bound, the critical slope and k against the chosen
@@ -1407,8 +1443,53 @@ class ate():
             frows.append(d)
         table = tp.tibble(pl.DataFrame(frows).with_columns(
             pl.col('benchmark').cast(pl.Utf8)))
-        self.sensitivity = sensitivity(table, robustness, benchmarks, chosen)
+
+        # population parameters: one row per conclusion with RV_pop,
+        # its interval, the critical contrast gamma*, the between-cell
+        # gap G with interval and in gamma units, the fragility flag
+        # RV_pop < |gamma_between|, k against the benchmark and whether
+        # the RV is attainable within the range bound 2W of Y
+        W = float(np.nanmax(self._y) - np.nanmin(self._y))
+        prows = []
+        scale = {'tau_E': pt['pi_hat'], 'delta': 1 - pt['pi_hat'],
+                 'Delta': 1.0}
+        for k in POPULATION_PARAMETERS:
+            # RV = |estimate| / scale: its interval is the interval of
+            # the signed estimate mapped through |.| / scale (0 when
+            # that interval covers 0); the SE is that of the replicates
+            se, _, _ = self._ci(f'RV_pop_{k}')
+            _, lo, hi = self._ci(k)
+            rv = float(pt[f'RV_pop_{k}'])
+            q = scale[k] if scale[k] > 0 else np.nan
+            lo, hi = float(lo[0]), float(hi[0])
+            rv_lo = 0.0 if lo <= 0 <= hi else min(abs(lo), abs(hi)) / q
+            rv_hi = max(abs(lo), abs(hi)) / q
+            sig = 'sigma_delta_1' if k == 'delta' else 'sigma_tau_E0'
+            d = dict(conclusion=k, RV=rv, RV_se=float(se[0]),
+                     RV_low=rv_lo, RV_high=rv_hi,
+                     gamma_critical=float(pt[f'gamma_crit_{k}']),
+                     G=np.nan, G_low=np.nan, G_high=np.nan,
+                     gamma_between=np.nan, fragile=False)
+            if k in ('tau_E', 'delta'):
+                _, glo, ghi = self._ci(f'G_{k}')
+                gb = float(pt[f'gamma_between_{k}'])
+                d.update(G=float(pt[f'G_{k}']), G_low=float(glo[0]),
+                         G_high=float(ghi[0]), gamma_between=gb,
+                         fragile=bool(np.isfinite(gb) and rv < abs(gb)))
+            d.update(attainable=bool(np.isfinite(rv) and rv <= 2 * W),
+                     benchmark=chosen,
+                     sigma_V=float(bench[chosen][sig]) if chosen else np.nan,
+                     k=float(kv[chosen][f'k_{k}']) if chosen else np.nan)
+            if len(brows) > 1:
+                for var in self.names['V']:
+                    d[f'k_{var}'] = float(kv[var][f'k_{k}'])
+            prows.append(d)
+        population = tp.tibble(pl.DataFrame(prows).with_columns(
+            pl.col('benchmark').cast(pl.Utf8)))
+        self.sensitivity = sensitivity(table, robustness, benchmarks, chosen,
+                                       population, W)
         self.info = dict(
+            W=W,
             R_pool=float(pt['R_pool']),
             sigma_pi_pool=float(pt['sigma_pi_pool']),
             sigma_e_pool=float(pt['sigma_e_pool']),
@@ -1430,7 +1511,11 @@ class ate():
             delta_1(B) = delta_1 - (1 - pibar) B
             Delta_10(B) = Delta_10 - B
         with bootstrap bands (pivoted on the uncorrected line when the
-        attenuation correction is on, as in `_ci`).
+        attenuation correction is on, as in `_ci`). The population
+        parameters share the algebra with the selection contrast gamma
+        in place of B (eq. senspop-adjusted, gamma_E = gamma_delta =
+        gamma for Delta): the columns tau_E, delta, Delta read the grid
+        value as gamma.
         '''
         B = np.atleast_1d(np.asarray(B, dtype=float))
         pt, bt, o = self._point, self.boot, self.opts
@@ -1440,11 +1525,15 @@ class ate():
             pi = src['pi_hat']
             return {'tau_E0': src['tau_E0' + sfx] + pi * Bv,
                     'delta_1': src['delta_1' + sfx] - (1 - pi) * Bv,
-                    'Delta_10': src['Delta_10' + sfx] - Bv}[k]
+                    'Delta_10': src['Delta_10' + sfx] - Bv,
+                    'tau_E': src['tau_E' + sfx] + pi * Bv,
+                    'delta': src['delta' + sfx] - (1 - pi) * Bv,
+                    'Delta': src['Delta' + sfx] - Bv}[k]
         rows = []
         for Bv in B:
             row = dict(B=float(Bv))
-            for k in ('tau_E0', 'delta_1', 'Delta_10'):
+            for k in ('tau_E0', 'delta_1', 'Delta_10',
+                      'tau_E', 'delta', 'Delta'):
                 est = float(shift(pt, k, Bv))
                 row[k] = est
                 if not bt:
@@ -1619,8 +1708,9 @@ class ate():
                      of the identified set.
         population   include the population parameters tau_E, delta,
                      Delta (and their _unc versions) in the estimates
-                     table and in the bounds block; False restricts
-                     the report to the stratum parameters.
+                     table, the bounds block and the sensitivity block
+                     (their selection-on-gains analysis); False
+                     restricts the report to the stratum parameters.
         '''
         o = self.opts
         rule = '-' * 62
@@ -1693,7 +1783,7 @@ class ate():
             ]
 
         if sensitivity:
-            s += ['', *self.sensitivity._lines(rule)]
+            s += ['', *self.sensitivity._lines(rule, population)]
 
         s.append('=' * 62)
         print('\n'.join(s))
@@ -1721,26 +1811,55 @@ class sensitivity():
                  reference variable (the strongest modifier of
                  tau_E0(v), or the `benchmark` option of `ate`).
     benchmark    name of the reference variable (None without V).
+    population   tibble of the selection-on-gains analysis of the
+                 population parameters (notes, "Targets (tau_E,
+                 delta)"), one row per conclusion (tau_E = 0, delta =
+                 0, Delta = 0): RV = |tau_E| / pi, |delta| / (1 - pi),
+                 |Delta| (gap-neutral direction), the selection
+                 contrast gamma between the strata at the same profile
+                 that nulls the conclusion, with SE and interval;
+                 gamma_critical (signed); the between-cell gap G =
+                 tau_E - tau_E0 (delta - delta_1) with interval and in
+                 gamma units gamma_between = G / pi (-G / (1 - pi));
+                 fragile = RV < |gamma_between|; attainable = RV <= 2W
+                 with W the range of Y; sigma_V and k against the
+                 benchmark (tau_E and Delta against sigma_tau_E0,
+                 delta against sigma_delta_1).
+    W            range of the outcome (max - min).
     '''
 
-    def __init__(self, table, robustness, benchmarks, benchmark):
+    def __init__(self, table, robustness, benchmarks, benchmark,
+                 population=None, W=np.nan):
         self.table = table
         self.robustness = robustness
         self.benchmarks = benchmarks
         self.benchmark = benchmark
+        self.population = population
+        self.W = W
 
-    def tidy(self):
+    def tidy(self, population=True):
         '''One row per conclusion: pooled RV, interval, raw upper
-        bound, critical slope, sigma_V and k (see the class doc).'''
-        return self.table
+        bound, critical value, sigma_V and k (see the class doc). With
+        population=True the population rows are stacked below the
+        stratum rows (column `target`; columns missing on one side are
+        null).'''
+        if not population or self.population is None:
+            return self.table
+        st = self.table.to_polars().with_columns(target=pl.lit('stratum'))
+        po = self.population.to_polars().with_columns(
+            target=pl.lit('population'))
+        return tp.tibble(pl.concat([st, po], how='diagonal'))
 
-    def summary(self):
+    def summary(self, population=True):
         '''Print the robustness values, the per-V benchmark table and
-        the final table.'''
+        the final table; population=False omits the population
+        parameters.'''
         rule = '-' * 62
-        print('\n'.join(['=' * 62, *self._lines(rule), '=' * 62]))
+        print('\n'.join(['=' * 62, *self._lines(rule, population),
+                         '=' * 62]))
 
-    def _lines(self, rule):
+    def _lines(self, rule, population=True):
+        population = population and self.population is not None
         conc = {'tau_E0': 'tau_E0 = 0', 'delta_1': 'delta_1 = 0',
                 'Delta_10': 'Delta_10 = 0'}
         s = ['Sensitivity: robustness values of the pooled line',
@@ -1756,23 +1875,31 @@ class sensitivity():
         bench = self.benchmarks.to_polars()
         if bench.height == 0:
             s += ['', 'Benchmark: no V variables']
+            if population:
+                s += ['', *self._population_lines(rule)]
             return s
         chosen = self.benchmark
         w = max(8, max(len(v) for v in bench['variable']))
         head = (f"{'V':{w}s}  sigma_tau_E0  sigma_delta_1   k_tau_E0  "
                 "k_delta_1  k_Delta_10")
+        if population:
+            head += '  k_tau_E  k_delta  k_Delta'
         wide = '-' * max(len(rule), len(head))
         s += ['', 'Benchmark: spread of the fitted effect modification by V, '
               'sigma_V,',
               'and k = RV / sigma_V (tau_E0 and Delta_10 against the spread '
               'of tau_E0(v),',
-              'delta_1 against the spread of delta_1(v))',
+              'delta_1 against the spread of delta_1(v)'
+              + ('; the population k likewise)' if population else ')'),
               wide, head, wide]
         for r in bench.iter_rows(named=True):
-            s.append(f"{r['variable']:{w}s}  {r['sigma_tau_E0']:12.4f}  "
-                     f"{r['sigma_delta_1']:13.4f}   {r['k_tau_E0']:8.2f}  "
-                     f"{r['k_delta_1']:9.2f}  {r['k_Delta_10']:10.2f}"
-                     + ('  *' if r['benchmark'] else ''))
+            line = (f"{r['variable']:{w}s}  {r['sigma_tau_E0']:12.4f}  "
+                    f"{r['sigma_delta_1']:13.4f}   {r['k_tau_E0']:8.2f}  "
+                    f"{r['k_delta_1']:9.2f}  {r['k_Delta_10']:10.2f}")
+            if population:
+                line += (f"  {r['k_tau_E']:7.2f}  {r['k_delta']:7.2f}  "
+                         f"{r['k_Delta']:7.2f}")
+            s.append(line + ('  *' if r['benchmark'] else ''))
         s.append(f"(* = benchmark used in .tidy(): {chosen})")
         s += ['', 'Sensitivity table (pooled RV and k against the benchmark)',
               rule,
@@ -1782,6 +1909,55 @@ class sensitivity():
             s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f} "
                      f"({r['RV_raw']:.4f})  {r['sigma_V']:8.4f}  "
                      f"{r['k']:6.2f}")
+        if population:
+            s += ['', *self._population_lines(rule)]
+        return s
+
+    def _population_lines(self, rule):
+        '''Lines of the selection-on-gains block of the population
+        parameters.'''
+        conc = {'tau_E': 'tau_E = 0', 'delta': 'delta = 0',
+                'Delta': 'Delta = 0'}
+        po = self.population.to_polars()
+        s = ['Sensitivity: population parameters (selection on gains, gamma)',
+             rule,
+             'conclusion        RV      CI                 gamma*       k',
+             rule]
+        for r in po.iter_rows(named=True):
+            s.append(f"{conc[r['conclusion']]:12s} {r['RV']:8.4f}  "
+                     f"[{r['RV_low']:.4f}, {r['RV_high']:.4f}]  "
+                     f"{r['gamma_critical']:8.4f}  {r['k']:6.2f}"
+                     + ('' if r['attainable'] else '  > 2W'))
+        s += ['(RV = |tau_E| / pi, |delta| / (1 - pi), |Delta| in the '
+              'gap-neutral direction:',
+              ' the contrast gamma in responsiveness between the pre-exposed '
+              'and the not,',
+              ' at the same profile, that nulls the conclusion; gamma* its '
+              'signed value;',
+              f" k = RV / sigma_V against the benchmark; |gamma| <= 2W = "
+              f"{2 * self.W:.4f} for this Y)",
+              '',
+              'Between-cell gap G = population - stratum, and in gamma units',
+              rule,
+              'conclusion         G      CI                 gamma_between',
+              rule]
+        fragile = []
+        for r in po.filter(pl.col('conclusion').is_in(['tau_E', 'delta'])
+                           ).iter_rows(named=True):
+            s.append(f"{conc[r['conclusion']]:12s} {r['G']:8.4f}  "
+                     f"[{r['G_low']:.4f}, {r['G_high']:.4f}]  "
+                     f"{r['gamma_between']:8.4f}"
+                     + ('  !' if r['fragile'] else ''))
+            if r['fragile']:
+                fragile.append(r['conclusion'])
+        s += ['(G = tau_E - tau_E0, delta - delta_1: selection on gains '
+              'across the measured',
+              ' profiles, identified; gamma_between = G / pi, -G / (1 - pi); '
+              '! = fragile,',
+              ' RV < |gamma_between|: within-profile selection no larger '
+              'than the one',
+              f" observed across profiles overturns it"
+              + (f" [{', '.join(fragile)}])" if fragile else ')')]
         return s
 
 

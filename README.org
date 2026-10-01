@@ -105,8 +105,9 @@ Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
 
 - =population=False= :: restricts the report to the stratum
   parameters: the rows =tau_E=, =delta=, =Delta= (and their =_unc=
-  versions) leave the estimates table and the population block leaves
-  the sharp bounds.
+  versions) leave the estimates table, the population block leaves
+  the sharp bounds and the selection-on-gains block leaves the
+  sensitivity report.
 - =bounds=False= :: omits the sharp-bounds blocks (the table is
   =fit.bounds=). The cell bounds are the sharp bounds of Proposition
   "Sharp bounds" of the supplementary material, which need only the
@@ -142,8 +143,19 @@ Delta        [ -1.2048,   1.1722]  [ -1.4686,   1.4115]
   table with the spread =sigma_V= of the fitted effect modification by
   every =V= variable and the ratios =k = RV / sigma_V=; and a final
   table with one =RV= and one =k= per conclusion against the benchmark
-  variable (the strongest modifier, or =benchmark=).
-  =fit.sensitivity.summary()= prints this block alone.
+  variable (the strongest modifier, or =benchmark=). With
+  =population=True= it also prints the selection-on-gains analysis of
+  the population parameters (the notes' "Targets (tau_E, delta)"):
+  the contrast =gamma= in responsiveness between the pre-exposed and
+  the not pre-exposed, at the same profile, that nulls each conclusion
+  (=RV = |tau_E| / pi=, =|delta| / (1 - pi)=, =|Delta|= in the
+  gap-neutral direction), with intervals, the signed critical value
+  =gamma*=, =k= against the benchmark and the range bound =2W=; and
+  the identified between-cell gap =G = tau_E - tau_E0= (=delta -
+  delta_1=) with its interval and in =gamma= units, flagging a
+  conclusion as fragile when =RV < |gamma_between|=.
+  =fit.sensitivity.summary()= prints this block alone, with the same
+  =population= switch.
 
 Printing the object itself (=print(fit)=, or evaluating =fit= in a
 REPL) gives the default Python representation, as in statsmodels; the
@@ -218,10 +230,18 @@ All tables are =tidypolars4sci= tibbles.
   per =V= variable: =sigma_tau_E0= and =sigma_delta_1=, the spread of
   the fitted =tau_E0(v)= and =delta_1(v)= across its levels, and
   =k_tau_E0=, =k_delta_1=, =k_Delta_10=, with =Delta_10= against
-  =sigma_tau_E0=; =benchmark= flags the reference variable) hold the
-  underlying tibbles.
+  =sigma_tau_E0=; =benchmark= flags the reference variable, and
+  =k_tau_E=, =k_delta=, =k_Delta= are the population ratios) hold the
+  underlying tibbles. =population= is the selection-on-gains table of
+  the population parameters: =RV=, =RV_se=, =RV_low=, =RV_high=,
+  =gamma_critical=, the between-cell gap =G= with =G_low=, =G_high=
+  and =gamma_between=, =fragile=, =attainable= (=RV <= 2W=), =sigma_V=
+  and =k=; =tidy(population=True)= stacks it below the stratum table
+  with a =target= column. =W= is the range of =Y=.
 - =fit.bias_adjusted= :: the aggregate targets as functions of the
-  violation slope =B= over a grid, with bootstrap bands.
+  violation slope =B= over a grid, with bootstrap bands; the columns
+  =tau_E=, =delta=, =Delta= read the grid value as the selection
+  contrast =gamma= (same algebra, =pi= in place of =pibar=).
   =fit.adjust(B)= evaluates the same at arbitrary =B=.
 
 ** Other attributes
@@ -232,7 +252,7 @@ All tables are =tidypolars4sci= tibbles.
   spread of the fitted effect modification for every =V= variable, and
   the ratios =k = RV / sigma_V=.
 - =fit.info= :: pooled =sigma_pi= and =sigma_e=, raw and
-  noise-corrected.
+  noise-corrected, and the range =W= of the outcome.
 - =fit.boot= :: dict of bootstrap replicates for every scalar and
   per-=V= quantity.
 - =fit.compare(truth)= :: error and coverage against a =simulate.data=
