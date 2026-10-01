@@ -2366,7 +2366,7 @@ class select():
                     `table`).
         long=True   one row per combination and parameter: rank, Z, V,
                     pass_all, n_pass, n_gates, width, parameter,
-                    estimate, se, low, high, ci_width.
+                    estimate, se, ci_low, ci_high, ci_width.
         '''
         if not long:
             return self.table
@@ -2379,13 +2379,13 @@ class select():
                 ids + [pl.lit(k).alias('parameter'),
                        pl.col(k).alias('estimate'),
                        pl.col(k + '_se').alias('se'),
-                       pl.col(k + '_low').alias('low'),
-                       pl.col(k + '_high').alias('high'),
+                       pl.col(k + '_low').alias('ci_low'),
+                       pl.col(k + '_high').alias('ci_high'),
                        pl.col(k + '_width').alias('ci_width')]))
         out = (pl.concat(parts)
                .with_columns(n_gates=pl.lit(len(self.active_gates)))
                .select(ids[:5] + ['n_gates', 'width', 'parameter',
-                                  'estimate', 'se', 'low', 'high',
+                                  'estimate', 'se', 'ci_low', 'ci_high',
                                   'ci_width'])
                .sort(['rank', pl.col('parameter')
                       .replace_strict({k: i for i, k in enumerate(params)},
@@ -2524,14 +2524,10 @@ class select():
             last.text(xmax + .02 * (xmax - xmin), yi, f"{r['n_pass']}/{ng}",
                       va='center', fontsize=8, color='0.3', clip_on=False)
         fig = axes[0].figure
-        fig.tight_layout()
-        h = fig.get_figheight()
-        top = fig.subplotpars.top - .3 / h       # inches to fraction
-        fig.subplots_adjust(top=top)
         fig.suptitle(
             f"Estimates by (Z, V); combinations passing >= {min_pass} gates; "
-            "filled: all gates passed; right: gates passed",
-            fontsize=9, y=top + .45 / h)
+            "filled: all gates passed; right: gates passed", fontsize=9)
+        fig.tight_layout()
         return axes
 
     def summary(self, n=10, verbose=False):
