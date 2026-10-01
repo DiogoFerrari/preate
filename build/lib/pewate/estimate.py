@@ -140,6 +140,7 @@ Example
 '''
 
 import inspect
+import textwrap
 import warnings
 
 import numpy as np
@@ -2027,7 +2028,7 @@ def _subsets(items, lo, hi):
 class select():
 
     def __init__(self, data_exp, data_pre=None, *,
-                 Y='Y', E='E', P='P', Z=None, V=None,
+                 Y='Y', E='E', P='P', Z=None, V=None, X=None,
                  min_Z=1, max_Z=2, max_V=2, include_no_V=True,
                  target=('tau_E0', 'delta_1'), criterion='sum',
                  boot=300, refit_boot=2000, refit=True, gates=None,
@@ -2049,9 +2050,13 @@ class select():
         -----
         data_exp, data_pre, Y, E, P  as in `ate`.
         Z        candidate pre-exposure predictors (list of column
-                 names). Required.
+                 names). Required unless X is given.
         V        candidate adjustment variables. May overlap with Z:
                  a variable is never used in both roles at once.
+        X        candidates for either role: every X variable is tried
+                 both as a Z and as a V (never both at once in one
+                 combination). Variables given only in Z or only in V
+                 keep their role. X may be given alone or with Z and V.
         min_Z, max_Z   size range of the Z subsets (default 1 to 2).
         max_V    largest V subset (default 2). include_no_V also tries
                  the unconditional analysis (V = none).
@@ -2101,17 +2106,23 @@ class select():
         Output
         ------
         An object with:
-          .table   tibble, one row per combination, ranked: Z, V,
-                   sizes, estimates and SEs of the strata parameters,
+          .table   tibble, one row per combination, ranked: Z, V (lists
+                   of names; [''] for no V), sizes, estimates and SEs
+                   of the strata parameters,
                    the width criterion, the gate metrics, one ok_<gate>
                    flag per active gate, n_pass, pass_all, rank, and
                    the error message of combinations that failed to fit.
           .active_gates  names of the gates in use.
+          .pools   dict(Z=[...], V=[...]) of the variables tried in
+                   each role (the candidates plus X).
           .best    dict(Z=[...], V=[...]) of the top-ranked combination.
           .fit     the refit `ate` object of the best combination
                    (None when refit=False).
           .fits    dict {(Z tuple, V tuple): screening ate} if kept.
+          .tidy()  the table as a tidy tibble; tidy(long=True) has one
+                   row per combination and parameter.
           .summary()  print the ranked table.
+          .plot()  compare the interval widths across combinations.
         '''
         for k in ('Z', 'V', 'boot', 'linearity_boot', 'seed'):
             if k in options:
@@ -2120,9 +2131,9 @@ class select():
         unknown = set(options) - set(known)
         if unknown:
             raise TypeError(f"Unknown ate option(s): {sorted(unknown)}")
-        Zc, Vc = _as_list(Z), _as_list(V)
-        if not Zc:
-            raise ValueError("At least one Z candidate is required")
+        Zc, Vc, Xc = _as_list(Z), _as_list(V), _as_list(X)
+        if not Zc and not Xc:
+            raise ValueError("At least one Z (or X) candidate is required")
         target = _as_list(target)
         bad = set(target) - {'tau_E0', 'delta_1', 'Delta_10'}
         if bad:
@@ -2135,7 +2146,10 @@ class select():
         if unknown:
             raise ValueError(f"Unknown gate(s): {sorted(unknown)}")
         self.active_gates = self._active_gates()
-        self.candidates = dict(Z=Zc, V=Vc)
+        self.candidates = dict(Z=Zc, V=Vc, X=Xc)
+        # pools of each role: the X candidates join both
+        self.pools = dict(Z=Zc + [x for x in Xc if x not in Zc],
+                          V=Vc + [x for x in Xc if x not in Vc])
         self.target, self.criterion = target, criterion
         self.options = dict(options)
         self.names = dict(Y=Y, E=E, P=P)
@@ -2166,8 +2180,8 @@ class select():
             rows.append(self._row(Zs, Vs, fit, err))
         self.table = self._rank(rows)
         top = self.table.to_polars().row(0, named=True)
-        self.best = dict(Z=list(self._combinations_by_label[top['Z']]),
-                         V=list(self._combinations_by_label[top['V']]))
+        self.best = dict(Z=[z for z in top['Z'] if z],
+                         V=[v for v in top['V'] if v])
         self.fit = None
         if refit and np.isfinite(top['width']):
             self.fit = ate(data_exp, data_pre, Y=Y, E=E, P=P,
@@ -2193,17 +2207,14 @@ class select():
 
     def _combinations(self):
         o = self.opts
-        Zc, Vc = self.candidates['Z'], self.candidates['V']
+        Zc, Vc = self.pools['Z'], self.pools['V']
         Vsets = list(_subsets(Vc, 0 if o['include_no_V'] else 1,
                               o['max_V']))
         if not Vsets:
             Vsets = [()]
         combos = []
-        self._combinations_by_label = {}
         for Zs in _subsets(Zc, max(o['min_Z'], 1), o['max_Z']):
-            self._combinations_by_label[self._lab(Zs)] = Zs
             for Vs in Vsets:
-                self._combinations_by_label[self._lab(Vs)] = Vs
                 if set(Zs) & set(Vs):
                     continue
                 combos.append((Zs, Vs))
@@ -2211,6 +2222,7 @@ class select():
 
     @staticmethod
     def _lab(names):
+        names = [n for n in names if n]
         return '+'.join(names) if names else 'none'
 
     def _screen(self, Zs, Vs):
@@ -2230,7 +2242,7 @@ class select():
 
     def _row(self, Zs, Vs, fit, err):
         g = self.gates
-        row = dict(Z=self._lab(Zs), V=self._lab(Vs),
+        row = dict(Z=list(Zs), V=list(Vs) or [''],
                    n_Z=len(Zs), n_V=len(Vs))
         metrics = ['K', 'M', 'nobs', 'nobs_pre', 'R_pool', 'p_linearity',
                    'trimmed', 'dropped', 'rows_outside_I',
@@ -2334,14 +2346,113 @@ class select():
         return tp.tibble(df)
 
     # -----------------------------------------------------------------
-    def summary(self, n=10):
+    def tidy(self, long=False):
+        '''
+        Tidy tibble of the ranked combinations.
+
+        long=False  one row per combination: rank, Z and V (lists of
+                    column names; [''] for no V), pass_all,
+                    n_pass (number of gates passed), width, the
+                    estimates, SEs and widths of pi, ate, tau_E0,
+                    delta_1 and Delta_10, the gate metrics, one
+                    ok_<gate> flag per active gate and error (the same
+                    as `table`).
+        long=True   one row per combination and parameter: rank, Z, V,
+                    pass_all, n_pass, n_gates, width, parameter,
+                    estimate, se, ci_width.
+        '''
+        if not long:
+            return self.table
+        df = self.table.to_polars()
+        ids = ['rank', 'Z', 'V', 'pass_all', 'n_pass', 'width']
+        params = ['pi', 'ate', 'tau_E0', 'delta_1', 'Delta_10']
+        parts = []
+        for k in params:
+            parts.append(df.select(
+                ids + [pl.lit(k).alias('parameter'),
+                       pl.col(k).alias('estimate'),
+                       pl.col(k + '_se').alias('se'),
+                       pl.col(k + '_width').alias('ci_width')]))
+        out = (pl.concat(parts)
+               .with_columns(n_gates=pl.lit(len(self.active_gates)))
+               .select(ids[:5] + ['n_gates', 'width', 'parameter',
+                                  'estimate', 'se', 'ci_width'])
+               .sort(['rank', pl.col('parameter')
+                      .replace_strict({k: i for i, k in enumerate(params)},
+                                      return_dtype=pl.Int64)]))
+        return tp.tibble(out)
+
+    def plot(self, n=20, parameters=None, ax=None, criterion=True):
+        '''
+        Compare the confidence interval widths across combinations.
+
+        One row per combination, best at the top, labelled "Z | V".
+        A bar shows the width criterion (sum or max of the target
+        widths; filled when every gate is passed, hollow otherwise)
+        and a marker shows the CI width of each parameter. The number
+        of gates passed is printed at the right of each row.
+
+        n           number of top-ranked combinations (None for all).
+                    Combinations without a finite width are skipped.
+        parameters  parameters whose widths are drawn (default: the
+                    targets of the selection); any of pi, ate, tau_E0,
+                    delta_1, Delta_10.
+        ax          matplotlib Axes to draw on (default: a new figure
+                    sized to the number of rows).
+        criterion   draw the criterion bar.
+
+        Returns the Axes.
+        '''
+        import matplotlib.pyplot as plt
+        params = self.target if parameters is None else _as_list(parameters)
+        df = self.table.to_polars().filter(pl.col('width').is_finite())
+        if n is not None:
+            df = df.head(n)
+        if df.height == 0:
+            raise ValueError("No combination with a finite width to plot")
+        rows = list(df.iter_rows(named=True))
+        y = np.arange(len(rows))[::-1]
+        if ax is None:
+            _, ax = plt.subplots(figsize=(8, .35 * len(rows) + 1.5))
+        if criterion:
+            for yi, r in zip(y, rows):
+                ax.barh(yi, r['width'], height=.6,
+                        color='0.85' if r['pass_all'] else 'none',
+                        edgecolor='0.6', linewidth=.8, zorder=1)
+        markers = ['o', 's', 'D', '^', 'v']
+        for j, k in enumerate(params):
+            ax.scatter([r[k + '_width'] for r in rows], y, zorder=3,
+                       marker=markers[j % len(markers)], s=30, label=k)
+        ng = len(self.active_gates)
+        xmax = max(max(r['width'] for r in rows),
+                   max(r[k + '_width'] for r in rows for k in params))
+        for yi, r in zip(y, rows):
+            ax.text(xmax * 1.03, yi, f"{r['n_pass']}/{ng}", va='center',
+                    fontsize=8, color='0.3')
+        ax.set_yticks(y)
+        ax.set_yticklabels([f"{self._lab(r['Z'])} | {self._lab(r['V'])}"
+                            for r in rows], fontsize=8)
+        ax.set_xlim(0, xmax * 1.12)
+        ci = int(self.options.get('ci', .95) * 100)
+        ax.set_xlabel(f"{ci}% CI width")
+        ax.set_title(f"Interval widths by (Z, V); bar: {self.criterion} of "
+                     f"{', '.join(self.target)} (filled: all gates passed); "
+                     "right: gates passed", fontsize=9)
+        ax.legend(fontsize=8, loc='upper right')
+        ax.grid(axis='x', linewidth=.3)
+        return ax
+
+    def summary(self, n=10, verbose=False):
         '''
         Print the ranked combinations.
 
-        n  number of rows to print (None for all). The `gates` column
-           lists the codes of the active gates passed: L linearity, R
-           pooled reliability, T trimmed share, S support, B bounds, V
-           robustness values > 0, K benchmark ratio.
+        n        number of rows to print (None for all). The `gates`
+                 column lists the codes of the active gates passed: L
+                 linearity, R pooled reliability, T trimmed share, S
+                 support, B bounds, V robustness values > 0, K
+                 benchmark ratio.
+        verbose  also print, as a footnote, the meaning of every
+                 column of the table and of the gates in use.
         '''
         df = self.table.to_polars()
         rows = df.iter_rows(named=True)
@@ -2358,9 +2469,10 @@ class select():
              f"({len(self.combinations)} tried); criterion: {self.criterion} "
              f"of {int(self.options.get('ci', .95) * 100)}% CI widths of "
              f"{', '.join(self.target)}",
-             f"candidates Z = {self.candidates['Z']}; "
-             f"V = {self.candidates['V'] or 'none'}; screening bootstrap "
-             f"{self.opts['boot']}",
+             f"candidates Z = {self.candidates['Z'] or 'none'}; "
+             f"V = {self.candidates['V'] or 'none'}; "
+             f"X (either) = {self.candidates['X'] or 'none'}; "
+             f"screening bootstrap {self.opts['boot']}",
              f"best: Z = {self.best['Z']}, V = {self.best['V'] or 'none'}",
              '',
              f"{'rank':>4} {'Z':<24} {'V':<24} {'width':>7} "
@@ -2369,12 +2481,13 @@ class select():
              rule]
         for r in shown:
             passed = ''.join(c for name, c in active if r[f'ok_{name}'])
+            zl, vl = self._lab(r['Z'])[:24], self._lab(r['V'])[:24]
             if r['error']:
-                s.append(f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                s.append(f"{r['rank']:>4} {zl:<24} {vl:<24} "
                          f"error: {r['error'][:60]}")
                 continue
             s.append(
-                f"{r['rank']:>4} {r['Z'][:24]:<24} {r['V'][:24]:<24} "
+                f"{r['rank']:>4} {zl:<24} {vl:<24} "
                 f"{r['width']:7.4f} "
                 f"{r['tau_E0']:8.4f} ({r['tau_E0_se']:.4f}) "
                 f"{r['delta_1']:8.4f} ({r['delta_1_se']:.4f}) "
@@ -2385,5 +2498,72 @@ class select():
             s.append(f"... {tot - len(shown)} more rows in .table")
         s.append("gates: " + ", ".join(f"{c} {legend[c]}" for _, c in active)
                  + "; * all passed")
+        if verbose:
+            s += ['', 'Columns', rule] + self._column_notes()
+            s += ['', 'Gates (a metric that cannot be computed does not '
+                  'fail; no finite estimate fails every gate)', rule]
+            s += self._gate_notes(active)
         s.append('=' * 100)
         print('\n'.join(s))
+
+    def _column_notes(self):
+        ci = int(self.options.get('ci', .95) * 100)
+        tg = ', '.join(self.target)
+        notes = [
+            ('rank', 'position in the ranking: all gates passed first, then '
+                     'number of gates passed, then width'),
+            ('Z', 'pre-exposure predictors of the combination (joined by '
+                  '+ here; a list of names in the table)'),
+            ('V', 'adjustment variables of the combination; none = '
+                  'unconditional analysis ([""] in the table)'),
+            ('width', f'{self.criterion} of the {ci}% CI widths of {tg}, '
+                      'computed as 2 z se from the screening bootstrap SE '
+                      '(the main criterion; smaller is better)'),
+            ('tau_E0 (se)', 'first-exposure effect among the not pre-exposed, '
+                            'with its bootstrap SE'),
+            ('delta_1 (se)', 're-exposure premium among the pre-exposed, '
+                             'with its bootstrap SE'),
+            ('R_pool', 'pooled reliability of pi_hat: share of its spread '
+                       'across Z levels that is not sampling noise'),
+            ('p_lin', 'p-value of the global linearity (falsification) test '
+                      'of the within-V line'),
+            ('RV_t, RV_d', 'robustness values of tau_E0 and delta_1 (pooled '
+                           'line): the smallest separability violation, in '
+                           'outcome units, that brings the estimate to 0'),
+            ('gates', 'codes of the active gates passed; * = all passed'),
+        ]
+        extra = [
+            ('.table only', 'pi, ate, Delta_10 and their _se / _width; n_Z, '
+                            'n_V; K, M (Z levels, V cells); nobs, nobs_pre '
+                            '(units in used cells); trimmed (weight share '
+                            'trimmed for lack of leverage); dropped (share '
+                            'of experimental units in dropped cells); '
+                            'rows_outside_I (V rows whose target interval is '
+                            'disjoint from the bootstrap range of the bounds '
+                            'intersection); RV_Delta_10; k_tau_E0, k_delta_1 '
+                            '(RV / spread of the strongest V modifier); '
+                            'ok_<gate>; n_pass; pass_all; error'),
+        ]
+        return [textwrap.fill(v, width=100, initial_indent=f"{k:<13} ",
+                              subsequent_indent=' ' * 14)
+                for k, v in notes + extra]
+
+    def _gate_notes(self, active):
+        g = self.gates
+        text = dict(
+            linearity=f"L: global linearity p-value >= {g['linearity_alpha']}",
+            R_pool=f"R: pooled reliability of pi_hat >= {g['R_pool']} "
+                   "(below it the intervals may undercover and widths are "
+                   "not comparable)",
+            trimmed=f"T: weight share trimmed for lack of leverage <= "
+                    f"{g['max_trimmed']} (tau_E0 and delta_1)",
+            support=f"S: share of experimental units in dropped cells <= "
+                    f"{g['max_dropped']}",
+            bounds="B: no retained V row whose tau_E0(v) or delta_1(v) "
+                   "interval is disjoint from the bootstrap range of its "
+                   "sharp-bounds intersection",
+            sensitivity="V: the pooled robustness values of the targets "
+                        "are > 0",
+            benchmark=f"K: benchmark ratios k of the targets >= {g['min_k']}")
+        return [textwrap.fill(text[name], width=100,
+                              subsequent_indent='   ') for name, _ in active]
