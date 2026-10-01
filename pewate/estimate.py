@@ -2476,7 +2476,7 @@ class select():
         return ax
 
     def plot_estimates(self, min_pass=5, n=None, ate=True,
-                       parameters=('tau_E0', 'delta_1'), panels=False,
+                       parameters=('tau_E0', 'delta_1'), panels=True,
                        axes=None):
         '''
         Estimates and confidence intervals of the strata parameters
@@ -2485,9 +2485,9 @@ class select():
         The (Z, V) combinations are the categories of the y axis
         (labelled "Z | V", best at the top). Each parameter is drawn
         with its estimate and interval from the screening fit (under
-        ci_method), either all in one plot (panels=False, default:
-        one colour and marker per parameter, with a legend) or in one
-        panel per parameter (panels=True). Filled markers: every gate
+        ci_method), either in one panel per parameter (panels=True,
+        default) or all in one plot (panels=False: one colour and
+        marker per parameter, with a legend). Filled markers: every gate
         passed; hollow: some gate failed. The number of gates passed
         is printed at the right.
 
@@ -2500,14 +2500,14 @@ class select():
         parameters  parameters after the ATE (default tau_E0 and
                     delta_1); any of pi, ate, tau_E0, delta_1,
                     Delta_10.
-        panels      False: one plot with the parameters overlaid;
-                    True: one panel per parameter, side by side,
-                    sharing the y axis.
+        panels      True (default): one panel per parameter, side by
+                    side, sharing the y axis; False: one plot with
+                    the parameters overlaid.
         axes        matplotlib Axes to draw on: one Axes when
                     panels=False, a sequence with one Axes per
                     parameter when panels=True (default: a new figure).
 
-        Returns the Axes (panels=False) or the array of Axes.
+        Returns the array of Axes (panels=True) or the Axes.
         '''
         import matplotlib.pyplot as plt
         params = _as_list(parameters)

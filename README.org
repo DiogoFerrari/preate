@@ -400,8 +400,8 @@ sel.summary()        # ranked table of the combinations
                      # verbose=True explains the columns and gates
 sel.best             # {'Z': [...], 'V': [...]}
 sel.plot()           # CI widths across combinations
-sel.plot_estimates() # ATE, tau_E0 and delta_1 with CIs, one plot;
-                     # panels=True for one panel per parameter
+sel.plot_estimates() # ATE, tau_E0 and delta_1 with CIs, one panel
+                     # each; panels=False overlays them in one plot
 sel.fit.summary()    # the best combination refit with refit_boot
 #+end_src
 
@@ -452,8 +452,8 @@ could not be fit; =Z= and =V= are list columns of variable names
 combination and parameter; =sel.plot()= draws the interval widths of
 the top combinations and =sel.plot_estimates(min_pass=5)= the
 estimates and intervals of the ATE, =tau_E0= and =delta_1= for the
-combinations passing at least =min_pass= gates, overlaid in one plot
-or one panel each with =panels=True= (=ate=False= drops the ATE); =sel.fits= keeps the
+combinations passing at least =min_pass= gates, one panel each or
+overlaid in one plot with =panels=False= (=ate=False= drops the ATE); =sel.fits= keeps the
 screening fits. Note that
 choosing the specification by interval width is a form of selection:
 the refit intervals are conditional on the chosen =Z= and =V=, as any
