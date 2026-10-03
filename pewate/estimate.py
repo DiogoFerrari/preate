@@ -1829,6 +1829,9 @@ class ate():
         s.append('=' * 62)
         print('\n'.join(s))
 
+    def summary_tidy(self):
+        self.tidy()
+        
 
 class sensitivity():
     '''
