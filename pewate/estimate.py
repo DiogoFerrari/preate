@@ -164,6 +164,17 @@ PARAMETER_TEX = {'pi': r'$\pi$', 'ate': r'ATE $\tau$',
                  'tau_E0': r'$\tau_0^E$', 'delta_1': r'$\delta_1$',
                  'Delta_10': r'$\Delta_{10}$', 'tau_E': r'$\tau^E$',
                  'delta': r'$\delta$', 'Delta': r'$\Delta$'}
+# LaTeX code of every parameter of fit.estimates (fit.parameters_latex)
+PARAMETER_LATEX = {'pi': r'$\pi$', 'ate': r'$\tau$',
+                   'tau_E0': r'$\tau_0^E$', 'delta_1': r'$\delta_1$',
+                   'Delta_10': r'$\Delta_{10}$', 'tau_E': r'$\tau^E$',
+                   'delta': r'$\delta$', 'Delta': r'$\Delta$',
+                   'tau_E0_unc': r'$\tau_0^{E,\mathrm{unc}}$',
+                   'delta_1_unc': r'$\delta_1^{\mathrm{unc}}$',
+                   'Delta_10_unc': r'$\Delta_{10}^{\mathrm{unc}}$',
+                   'tau_E_unc': r'$\tau^{E,\mathrm{unc}}$',
+                   'delta_unc': r'$\delta^{\mathrm{unc}}$',
+                   'Delta_unc': r'$\Delta^{\mathrm{unc}}$'}
 # parameters with a pooled sharp bound in fit.estimates -> key prefix
 BOUNDED_PARAMETERS = {'tau_E0': 'bound_tau_E0', 'delta_1': 'bound_delta_1',
                       'Delta_10': 'bound_Delta_10',
@@ -354,8 +365,10 @@ class ate():
         ------
         An object with tibbles `estimates`, `bounds`, `by_v`, `cells`,
         `sensitivity`, `bias_adjusted`, dicts `diagnostics`, `boot`
-        (replicates), `info`, and the property `power_parameters`
-        (planning inputs of `power.calculate` estimated from the fit).
+        (replicates), `info`, `parameters_latex` (LaTeX code of each
+        parameter of `estimates`, e.g. 'tau_E0': '$\\tau_0^E$'), and the
+        property `power_parameters` (planning inputs of
+        `power.calculate` estimated from the fit).
         '''
         self.rng = np.random.default_rng(seed)
         self.opts = dict(method=method, model_pre=model_pre,
@@ -388,6 +401,7 @@ class ate():
         if not self.names['Z']:
             raise ValueError("At least one Z variable is required")
         self.levels = dict(levels or {})
+        self.parameters_latex = dict(PARAMETER_LATEX)
 
         self._prepare(_to_polars(data_exp), _to_polars(data_pre))
         self._point = self._fit(self._exp_moments(self._y),
@@ -644,7 +658,9 @@ class ate():
 
         resid = np.where(use, tau_u - a[vid] - b[vid] * pi_u, 0.0)
         T = np.bincount(vid, w * resid ** 2, minlength=M)
-        noise = np.bincount(vid, w * eta_u, minlength=M)
+        # noise term of E[Spp]: sum_z w_z (1 - w_z) eta_z (pibar is
+        # estimated from the same rates; prop-unbiasedness, 2026-10-06)
+        noise = np.bincount(vid, w * (1 - w) * eta_u, minlength=M)
         R = 1 - _safe_div(noise, Spp)
         if o['correct']:
             bc = _safe_div(b, R)

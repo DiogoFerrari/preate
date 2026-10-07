@@ -189,14 +189,15 @@ def kappa(pibar, rho2, R=1.0, parameter='tau_E0'):
 def expected_reliability(rho2, n_a, cells):
     '''Expected reliability R* of the saturated pre-exposure rates with
     `n_a` respondents spread evenly over `cells` (z, v) cells
-    (eq-os-na-rule).'''
-    return rho2 * n_a / (rho2 * n_a + (1 - rho2) * cells)
+    (eq-os-na-rule); the noise term carries cells - 1 because the
+    weighted mean of the rates is estimated from the same cells.'''
+    return rho2 * n_a / (rho2 * n_a + (1 - rho2) * (cells - 1))
 
 
 def n_pre(rho2, cells, R=R_TARGET):
     '''Pre-exposure sample at which the expected reliability reaches
     `R`: inverse of `expected_reliability`.'''
-    return cells * (1 - rho2) / rho2 * R / (1 - R)
+    return (cells - 1) * (1 - rho2) / rho2 * R / (1 - R)
 
 
 # ---------------------------------------------------------------------

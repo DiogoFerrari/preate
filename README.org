@@ -244,6 +244,10 @@ The difference between =n= and =nobs= is the share of the experiment
 that falls in cells without pre-exposure support or with too few
 observations per arm; =diagnostics['support']= gives the breakdown.
 
+- =fit.parameters_latex= :: dict with the LaTeX code of each parameter
+  of =fit.estimates=, e.g. ='pi': '$\pi$'=, ='tau_E0': '$\tau_0^E$'=;
+  the =_unc= versions carry the superscript =\mathrm{unc}=.
+
 - =fit.power_parameters= :: dict with the planning inputs of
   =power.calculate= estimated from the fit: =n= (=nobs=), =n_a=
   (=nobs_pre=), =pibar= (the estimate of =pi=), =rho2= (share of the
