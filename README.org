@@ -412,10 +412,19 @@ pre-exposure sample.
 
 =estimate.select= takes candidate lists for =Z= and =V= and searches
 the combination that gives the most precise strata parameters among
-those that pass the diagnostics:
+those that pass the diagnostics. The default simulation has only two
+candidates of each kind, so the example below simulates a population
+with a third predictor of pre-exposure, =news=, and a third adjustment
+variable, =gender=.
 
 #+begin_src python
-sel = estimate.select(sim.data, Y='Y', E='E', P='P',
+Z = dict(simulate.DEFAULT_Z,
+         news=dict(levels=['never', 'sometimes', 'daily'], format='ordered'))
+V = dict(simulate.DEFAULT_V,
+         gender=dict(levels=['man', 'woman'], format='factor'))
+sim2 = simulate.data(n_exp=4000, n_pre=2000, Z=Z, V=V, seed=1)
+
+sel = estimate.select(sim2.data, Y='Y', E='E', P='P',
                       Z=['interest', 'education', 'news'],
                       V=['partisanship', 'ideology', 'gender'],
                       boot=300, refit_boot=2000, seed=1)
