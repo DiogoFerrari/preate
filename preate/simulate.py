@@ -40,7 +40,7 @@ to `tau_E0` and/or `delta_1` (see `separability_violation`).
 
 Example
 -------
->>> from pewate import simulate
+>>> from preate import simulate
 >>> sim = simulate.data(n_exp=3000, n_pre=1500, seed=1)
 >>> sim.data['exp']      # tidypolars4sci tibble: Y, E, Z..., V...
 >>> sim.data['pre']      # tidypolars4sci tibble: P, Z..., V...

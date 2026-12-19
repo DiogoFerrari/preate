@@ -116,7 +116,7 @@ Caveats
 
 Example
 -------
->>> from pewate import simulate, estimate
+>>> from preate import simulate, estimate
 >>> sim = simulate.data(n_exp=4000, n_pre=2000, seed=1)
 >>> fit = estimate.ate(sim.data['exp'], sim.data['pre'], Y='Y', E='E', P='P',
 ...                    Z=['interest', 'education'],
@@ -366,9 +366,11 @@ class ate():
         An object with tibbles `estimates`, `bounds`, `by_v`, `cells`,
         `sensitivity`, `bias_adjusted`, dicts `diagnostics`, `boot`
         (replicates), `info`, `parameters_latex` (LaTeX code of each
-        parameter of `estimates`, e.g. 'tau_E0': '$\\tau_0^E$'), and the
+        parameter of `estimates`, e.g. 'tau_E0': '$\\tau_0^E$'), the
         property `power_parameters` (planning inputs of
-        `power.calculate` estimated from the fit).
+        `power.calculate` estimated from the fit), and the method
+        `ar_set()` (identification-robust confidence sets of the
+        per-row stratum effects).
         '''
         self.rng = np.random.default_rng(seed)
         self.opts = dict(method=method, model_pre=model_pre,
@@ -552,8 +554,8 @@ class ate():
             pi = _safe_div(np.bincount(self._cell_p, p, minlength=self.C),
                            n_a)
             return {'n_a': n_a, 'pi': pi}
-        pi, eta = self._fit_pi_model(p)
-        return {'n_a': n_a, 'pi': pi, 'eta': eta}
+        pi, eta, Sigma = self._fit_pi_model(p)
+        return {'n_a': n_a, 'pi': pi, 'eta': eta, 'Sigma': Sigma}
 
     def _fit_pi_model(self, p):
         '''Additive pre-exposure model. Returns (pi_hat, Var(pi_hat))
@@ -569,8 +571,9 @@ class ate():
             pi = np.clip(Xc @ beta, 0, 1)
             # x'Vx >= 0 in exact arithmetic; rounding can leave -1e-19
             # when the design is rank deficient and residuals are ~0
-            eta = np.maximum(np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
-            return self._unident_nan(pi, eta)
+            Sigma = Xc @ V @ Xc.T
+            eta = np.maximum(np.diag(Sigma), 0)
+            return self._unident_nan(pi, eta, Sigma)
         # logit by IRLS
         beta = np.zeros(X.shape[1])
         w = None
@@ -587,15 +590,39 @@ class ate():
                 break
         V = np.linalg.pinv((X * w[:, None]).T @ X)
         pi = 1 / (1 + np.exp(-(Xc @ beta)))
-        eta = (pi * (1 - pi)) ** 2 * np.maximum(
-            np.einsum('ij,jk,ik->i', Xc, V, Xc), 0)
-        return self._unident_nan(pi, eta)
+        D = pi * (1 - pi)
+        Sigma = D[:, None] * (Xc @ V @ Xc.T) * D[None, :]
+        eta = np.maximum(np.diag(Sigma), 0)
+        return self._unident_nan(pi, eta, Sigma)
 
-    def _unident_nan(self, pi, eta):
+    def _unident_nan(self, pi, eta, Sigma=None):
         '''NaN out cells whose pi is not identified by the model, so
-        they are excluded rather than given a spurious Var of ~0.'''
+        they are excluded rather than given a spurious Var of ~0; the
+        rows and columns of the covariance of such cells are zeroed.'''
         ok = self._pi_ident
-        return np.where(ok, pi, np.nan), np.where(ok, eta, np.nan)
+        pi, eta = np.where(ok, pi, np.nan), np.where(ok, eta, np.nan)
+        if Sigma is None:
+            return pi, eta
+        return pi, eta, np.where(ok[:, None] & ok[None, :], Sigma, 0.0)
+
+    def _spread_noise(self, w, eta, Sigma=None):
+        '''
+        Expected sampling noise in the weighted spread of pi_hat within
+        each V row (eq-est-noise-moments):
+            sum_z w_z Var(pi_hat_z) - Var(sum_z w_z pi_hat_z),
+        which is sum_z w_z (1 - w_z) eta_z with independent cell means
+        (saturated pi model) and sum_z w_z eta_z - w' Sigma w when the
+        fitted rates are correlated (additive lpm / logit), Sigma being
+        their covariance.
+        '''
+        M, vid = self.M, self.cell_v
+        first = np.bincount(vid, w * eta, minlength=M)
+        if Sigma is None:
+            return first - np.bincount(vid, w ** 2 * eta, minlength=M)
+        S = np.nan_to_num(Sigma)
+        second = np.array([w[vid == v] @ S[np.ix_(vid == v, vid == v)]
+                           @ w[vid == v] for v in range(M)])
+        return first - second
 
     # =================================================================
     # Estimator (one pass over cell moments)
@@ -658,9 +685,11 @@ class ate():
 
         resid = np.where(use, tau_u - a[vid] - b[vid] * pi_u, 0.0)
         T = np.bincount(vid, w * resid ** 2, minlength=M)
-        # noise term of E[Spp]: sum_z w_z (1 - w_z) eta_z (pibar is
-        # estimated from the same rates; prop-unbiasedness, 2026-10-06)
-        noise = np.bincount(vid, w * (1 - w) * eta_u, minlength=M)
+        # noise term of E[Spp] (eq-est-noise-moments, prop-unbiasedness):
+        # sum_z w_z Var(pi_hat_z) - Var(pibar_hat); with independent cell
+        # means sum_z w_z (1 - w_z) eta_z, with a parametric pi model the
+        # covariance of the fitted rates enters the second term
+        noise = self._spread_noise(w, eta_u, mp.get('Sigma'))
         R = 1 - _safe_div(noise, Spp)
         if o['correct']:
             bc = _safe_div(b, R)
@@ -703,7 +732,8 @@ class ate():
             # per v
             'K_v': K_v, 'pibar': pibar, 'taubar': taubar, 'Spp': Spp,
             'sigma_pi': np.sqrt(Spp), 'a': a, 'b': b, 'ac': ac, 'bc': bc,
-            'T': T, 'sigma_e': np.sqrt(T), 'R': R, 'row_ok': row_ok,
+            'T': T, 'sigma_e': np.sqrt(T), 'R': R, 'noise': noise,
+            'Sigma': mp.get('Sigma'), 'row_ok': row_ok,
             'row_data': row_data, 'p_v': p_v, 'w0': w0, 'w1': w1,
             'tau_E0_v': ac, 'delta_1_v': ac + bc, 'Delta_10_v': bc,
             'tau_E0_v_unc': a, 'delta_1_v_unc': a + b, 'Delta_10_v_unc': b,
@@ -775,7 +805,7 @@ class ate():
         pi and of the cell tau around the line. Their sample analogues
         Spp and T carry the sampling noise of pi_hat and tau_hat, so
         they are corrected by their expected noise:
-            Spp_c = Spp - sum w eta (1 - w)
+            Spp_c = Spp - noise      (noise of eq-est-noise-moments)
             T_c   = T - sum w (nu + b_c^2 R eta) (1 - h)
         with h = w (1 + dpi^2 / Spp) the leverage of the cell in the
         line, and errors in pi_hat adding b^2 R eta to its residuals.
@@ -794,7 +824,7 @@ class ate():
         dpi = np.where(use, out['pi'] - pibar[vid], 0.0)
         h = w * (1 + _safe_div(dpi ** 2, Spp[vid]))
         R = out['R']
-        Spp_c = Spp - np.bincount(vid, w * eta * (1 - w), minlength=M)
+        Spp_c = Spp - out['noise']
         T_c = T - np.bincount(vid, w * (nu + b[vid] ** 2 * R[vid] * eta)
                               * (1 - h), minlength=M)
         out['sigma_pi_c'] = np.sqrt(np.maximum(Spp_c, 0))
@@ -825,6 +855,17 @@ class ate():
         Spp_pool_c, T_pool_c = pool(Spp_c), pool(T_c)
         A, Bs, pib = out['tau_E0'], out['Delta_10'], out['pi_hat']
         A0, Bs0 = out['tau_E0_unc'], out['Delta_10_unc']
+        # a common violation slope B across rows moves the aggregates by
+        # q_tau B and -q_delta B (eq-sensitivity-bias-V-averaged): the
+        # stratum weights carry pibar(v)(1 - pibar(v)) B; over the
+        # retained rows, q_tau = E[pibar(1 - pibar)] / E[1 - pibar] and
+        # q_delta = E[pibar(1 - pibar)] / E[pibar] (pi_hat and 1 - pi_hat
+        # only when pibar(v) is constant across rows)
+        pb_ok = np.where(ok, pibar, 0.0)
+        m_pq = np.sum(p * pb_ok * (1 - pb_ok))
+        q_tau = _safe_div(m_pq, np.sum(p * np.where(ok, 1 - pibar, 0.0)))
+        q_delta = _safe_div(m_pq, np.sum(p * pb_ok))
+        out['q_tau_agg'], out['q_delta_agg'] = q_tau, q_delta
         out['sigma_pi_pool'] = np.sqrt(Spp_pool)
         out['sigma_e_pool'] = np.sqrt(T_pool)
         out['sigma_pi_pool_c'] = np.sqrt(max(Spp_pool_c, 0))
@@ -832,14 +873,17 @@ class ate():
         # pooled reliability: share of the pooled spread of pi_hat that
         # is not sampling noise (1 - pooled noise / pooled Spp)
         out['R_pool'] = _safe_div(max(Spp_pool_c, 0), Spp_pool)
-        out['B_tau_E0_agg'] = -A / pib
-        out['B_delta_1_agg'] = (A + Bs) / (1 - pib)
-        out['B_Delta_10_agg'] = Bs
+        out['B_tau_E0_agg'] = -A / q_tau
+        out['B_delta_1_agg'] = (A + Bs) / q_delta
+        out['B_Delta_10_agg'] = Bs / (q_tau + q_delta)
+        # pooled RV: root of the p(v)-average of sigma_omega(v)^2 at the
+        # common critical B (the per-row RVs' root mean square)
         pooled = (Spp_pool_c, T_pool_c)
-        put('RV_tau_E0_agg', A / pib, *pooled, A0 / pib, Spp_pool, T_pool)
-        put('RV_delta_1_agg', (A + Bs) / (1 - pib), *pooled,
-            (A0 + Bs0) / (1 - pib), Spp_pool, T_pool)
-        put('RV_Delta_10_agg', Bs, *pooled, Bs0, Spp_pool, T_pool)
+        put('RV_tau_E0_agg', A / q_tau, *pooled, A0 / q_tau, Spp_pool, T_pool)
+        put('RV_delta_1_agg', (A + Bs) / q_delta, *pooled,
+            (A0 + Bs0) / q_delta, Spp_pool, T_pool)
+        put('RV_Delta_10_agg', Bs / (q_tau + q_delta), *pooled,
+            Bs0 / (q_tau + q_delta), Spp_pool, T_pool)
         for k in ('tau_E0', 'delta_1', 'Delta_10'):
             for sfx in ('', '_sq', '_sq_plug'):
                 x = np.where(ok, out[f'RV_{k}{sfx}'], np.nan)
@@ -1148,8 +1192,11 @@ class ate():
         T = pt['T']
         p_v = np.where(row, np.mean(Tb >= T[None, :], axis=0), np.nan)
         Tnull = np.mean(Tb, axis=0)
-        Tg = np.sum(T[row])
-        Tgb = np.sum(Tb[:, row], axis=1)
+        # global statistic sum_v p_hat(v) T(v) over the testable rows
+        # (eq-linearity-test-statistic); the null uses the same weights
+        pv = pt['p_v']
+        Tg = float(np.sum(pv[row] * T[row]))
+        Tgb = Tb[:, row] @ pv[row]
         self.linearity.update({
             'p_v': p_v, 'T_null_mean_v': Tnull,
             'sigma_e_adj_v': np.sqrt(np.maximum(T - Tnull, 0)),
@@ -1530,11 +1577,14 @@ class ate():
     def adjust(self, B):
         '''
         Bias-adjusted aggregate estimates over violation slopes B
-        (eq. sensitivity-target-parameters-as-function-of-b):
-            tau_E0(B) = tau_E0 + pibar B
-            delta_1(B) = delta_1 - (1 - pibar) B
-            Delta_10(B) = Delta_10 - B
-        with bootstrap bands (pivoted on the uncorrected line when the
+        (eq. sensitivity-bias-V-averaged):
+            tau_E0(B) = tau_E0 + q_tau B
+            delta_1(B) = delta_1 - q_delta B
+            Delta_10(B) = Delta_10 - (q_tau + q_delta) B
+        with q_tau = E[pibar(V)(1 - pibar(V))] / E[1 - pibar(V)] and
+        q_delta = E[pibar(V)(1 - pibar(V))] / E[pibar(V)] over the
+        retained rows (pibar and 1 - pibar in a single row), and with
+        bootstrap bands (pivoted on the uncorrected line when the
         attenuation correction is on, as in `_ci`). The population
         parameters share the algebra with the selection contrast gamma
         in place of B (eq. senspop-adjusted, gamma_E = gamma_delta =
@@ -1547,9 +1597,10 @@ class ate():
 
         def shift(src, k, Bv, sfx=''):
             pi = src['pi_hat']
-            return {'tau_E0': src['tau_E0' + sfx] + pi * Bv,
-                    'delta_1': src['delta_1' + sfx] - (1 - pi) * Bv,
-                    'Delta_10': src['Delta_10' + sfx] - Bv,
+            qt, qd = src['q_tau_agg'], src['q_delta_agg']
+            return {'tau_E0': src['tau_E0' + sfx] + qt * Bv,
+                    'delta_1': src['delta_1' + sfx] - qd * Bv,
+                    'Delta_10': src['Delta_10' + sfx] - (qt + qd) * Bv,
                     'tau_E': src['tau_E' + sfx] + pi * Bv,
                     'delta': src['delta' + sfx] - (1 - pi) * Bv,
                     'Delta': src['Delta' + sfx] - Bv}[k]
@@ -1577,6 +1628,98 @@ class ate():
                 row[k + '_low'], row[k + '_high'] = float(lo), float(hi)
             rows.append(row)
         return tp.tibble(pl.DataFrame(rows))
+
+    def ar_set(self, alpha=None, points=401, b_points=401):
+        '''
+        Identification-robust confidence sets for tau_E0(v) and
+        delta_1(v) by inversion of the subset Anderson-Rubin statistic
+        (supp-material, Z-relevance, eq-os-ar-statistic). For a
+        hypothesized value a_0,
+            AR(a_0) = min_b sum_z (tau_z - a_0 - b x_z)^2 / (nu_z + b^2 psi_z),
+        with x_z = pi_z for tau_E0 and x_z = pi_z - 1 for delta_1, is
+        compared with the chi^2 quantile on K_v - 1 degrees of freedom.
+        The set is read off a grid of `points` values of a_0 centred on
+        the corrected estimate and widened until both ends are
+        rejected (or declared unbounded); the minimum over b is taken
+        on a grid of `b_points` slopes, refined by a bounded search,
+        together with the limit sum_z x_z^2 / psi_z at |b| -> inf. The
+        set is valid whatever the reliability of the row; it is
+        unbounded on a side (low = -inf or high = inf) when the rates
+        do not separate beyond their sampling error, and it may have
+        gaps, which `gaps` flags (low and high are then its hull).
+        nu_z and psi_z = eta_z are the cell variances; the covariance
+        of the fitted rates under a parametric pi model is ignored.
+
+        Output: tibble with one row per V row with two or more used
+        cells and per parameter: v, parameter, K, df, estimate, low,
+        high, gaps, crit, alpha (default: 1 - ci).
+        '''
+        from scipy import optimize
+        pt, vid = self._point, self.cell_v
+        a_level = 1 - self.opts['ci'] if alpha is None else float(alpha)
+        rows = []
+        for v in range(self.M):
+            idx = np.flatnonzero(pt['use'] & (vid == v))
+            K = len(idx)
+            if K < 2 or not pt['row_data'][v]:
+                continue
+            tau, nu = pt['tau'][idx], pt['nu'][idx]
+            pi, psi = pt['pi'][idx], pt['eta'][idx]
+            if not (np.all(np.isfinite(tau)) and np.all(np.isfinite(pi))):
+                continue
+            crit = float(stats.chi2.ppf(1 - a_level, K - 1))
+            bc = pt['bc'][v] if np.isfinite(pt['bc'][v]) else 0.0
+            sb = pt['se_b'][v] if np.isfinite(pt['se_b'][v]) else 0.0
+            for par, x, est, se in (
+                    ('tau_E0', pi, pt['tau_E0_v'][v], pt['se_a'][v]),
+                    ('delta_1', pi - 1, pt['delta_1_v'][v], pt['se_d'][v])):
+                if not np.isfinite(est):
+                    continue
+                f_inf = (float(np.sum(x ** 2 / psi)) if np.all(psi > 0)
+                         else np.inf)
+                half_b = 10 * max(abs(bc), sb, np.ptp(tau) / max(np.ptp(x), 1e-6),
+                                  1e-3)
+                bgrid = bc + np.linspace(-half_b, half_b, b_points)
+
+                def AR(a0):
+                    r = tau[None, :] - a0 - bgrid[:, None] * x[None, :]
+                    den = nu[None, :] + bgrid[:, None] ** 2 * psi[None, :]
+                    vals = np.sum(r ** 2 / den, axis=1)
+                    j = int(np.argmin(vals))
+                    lo_b = bgrid[max(j - 1, 0)]
+                    hi_b = bgrid[min(j + 1, b_points - 1)]
+                    fun = lambda b: float(np.sum((tau - a0 - b * x) ** 2
+                                                 / (nu + b ** 2 * psi)))
+                    res = optimize.minimize_scalar(fun, bounds=(lo_b, hi_b),
+                                                   method='bounded')
+                    return min(float(vals[j]), float(res.fun), f_inf)
+
+                sse = se if np.isfinite(se) and se > 0 else \
+                    max(float(np.sqrt(np.mean(nu))), 1e-3)
+                half_a = max(10 * sse, 2 * float(np.ptp(tau)), 1e-3)
+                low = high = np.nan
+                gaps = False
+                for _ in range(8):           # widen until the ends reject
+                    agrid = est + np.linspace(-half_a, half_a, points)
+                    q = np.array([AR(a0) for a0 in agrid])
+                    acc = q <= crit
+                    if not acc.any():
+                        break
+                    i = np.flatnonzero(acc)
+                    low = -np.inf if acc[0] else float(agrid[i[0]])
+                    high = np.inf if acc[-1] else float(agrid[i[-1]])
+                    gaps = bool(np.any(~acc[i[0]:i[-1] + 1]))
+                    if not (acc[0] or acc[-1]):
+                        break
+                    half_a *= 4
+                rows.append(dict(v=_label(self.vlevels[v]), parameter=par,
+                                 K=int(K), df=int(K - 1), estimate=float(est),
+                                 low=float(low), high=float(high), gaps=gaps,
+                                 crit=crit, alpha=a_level))
+        schema = dict(v=pl.Utf8, parameter=pl.Utf8, K=pl.Int64, df=pl.Int64,
+                      estimate=pl.Float64, low=pl.Float64, high=pl.Float64,
+                      gaps=pl.Boolean, crit=pl.Float64, alpha=pl.Float64)
+        return tp.tibble(pl.DataFrame(rows, schema=schema))
 
     # =================================================================
     # User methods
@@ -1619,6 +1762,8 @@ class ate():
                  variance net of noise (`power.calculate` then rejects
                  it).
           cells  number of (z, v) cells used.
+          adjustment_cells  number of V rows with used cells (the M of
+                 the n_a rule, eq-os-na-rule).
           q      share exposed in the used cells.
           sigma  residual SD of the outcome: the SD of Y pooled within
                  (z, v, E) cells.
@@ -1639,7 +1784,7 @@ class ate():
         pibar_v = np.bincount(vid, w * pi, minlength=M)
         dpi = np.where(use, pi - pibar_v[vid], 0.0)
         signal = np.bincount(vid, w * dpi ** 2, minlength=M)
-        noise = np.bincount(vid, w * (1 - w) * eta, minlength=M)
+        noise = self._spread_noise(w, eta, pt.get('Sigma'))
         num = float(np.sum(n_v * np.maximum(signal - noise, 0.0)))
         den = float(np.sum(n_v * pibar_v * (1 - pibar_v)))
         rho2 = num / den if den > 0 else np.nan
@@ -1654,6 +1799,7 @@ class ate():
         return dict(n=self.nobs, n_a=self.nobs_pre,
                     pibar=float(pt['pi_hat']), rho2=float(rho2),
                     cells=int(use.sum()),
+                    adjustment_cells=int(np.sum(n_v > 0)),
                     q=float(_safe_div(np.sum(n1[use]), np.sum(ncell))),
                     sigma=sigma)
 

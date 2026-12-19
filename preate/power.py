@@ -23,12 +23,17 @@ experimental sample must grow by the multiplier (eq-os-kappa)
 where rho2 is the share of the variance of pre-exposure explained by
 its predictors Z within the adjustment cells (the R^2 of P on the Z
 groups) and R the reliability of the estimated pre-exposure rates.
-With a saturated pre-exposure model and n_a respondents spread over
-C (z, v) cells, the expected reliability and the pre-exposure sample
-that attains a target R are (eq-os-na-rule)
+With a saturated pre-exposure model and n_a respondents spread evenly
+over C = K M cells (K predictor groups in each of M adjustment cells),
+the expected reliability and the pre-exposure sample that attains a
+target R are (eq-os-na-rule)
 
-    R* = rho2 n_a / (rho2 n_a + (1 - rho2) C),
-    n_a = C (1 - rho2) / rho2 * R / (1 - R).
+    R* = rho2 n_a / (rho2 n_a + (1 - rho2) M (K - 1)),
+    n_a = M (K - 1) (1 - rho2) / rho2 * R / (1 - R),
+
+where M (K - 1) = C - M counts the within-cell contrasts that carry
+leverage: each adjustment cell spends one degree of freedom on its own
+mean rate. With a single adjustment cell this is C - 1.
 
 Planning sequence of the paper: n_obs from the benchmark formula;
 pibar and rho2 from a pilot or an earlier pre-exposure survey with
@@ -38,7 +43,7 @@ of 25 percent, which covers the excess of the simulated multipliers
 over the rule at that reliability (the correction divides by an
 estimated reliability, whose noise the closed form ignores). At a
 reliability of 0.85 coverage stays nominal but the excess is up to
-27 percent; between 0.70 and 0.85 it is 38 to 66 percent; below 0.70
+29 percent; between 0.70 and 0.85 it is 40 to 71 percent; below 0.70
 the design should not be fielded.
 
 `calculate` solves for whichever quantity is not supplied:
@@ -53,7 +58,7 @@ stratum parameter.
 
 Example
 -------
->>> from pewate import power
+>>> from preate import power
 >>> # sample size for an effect of 0.3 SD with weak / moderate predictors
 >>> p = power.calculate(effect=.3, pibar=.5, rho2=[.1, .2], cells=16)
 >>> p.summary()
@@ -90,8 +95,9 @@ R_FLOOR = .70      # below: the design should not be fielded
 PARAMETERS = ('tau_E0', 'delta_1')
 
 # inputs that may be given as lists; the grid is their Cartesian product
-INPUTS = ['n', 'n_a', 'effect', 'pibar', 'rho2', 'cells', 'q', 'sigma',
-          'alpha', 'power', 'R', 'safety']
+INPUTS = ['n', 'n_a', 'effect', 'pibar', 'rho2', 'cells',
+          'adjustment_cells', 'q', 'sigma', 'alpha', 'power', 'R',
+          'safety']
 RANGES = {'pibar': (0, 1, 'open'), 'rho2': (0, 1, 'left'),
           'q': (0, 1, 'open'), 'alpha': (0, 1, 'open'),
           'power': (0, 1, 'open'), 'R': (0, 1, 'open')}
@@ -123,6 +129,9 @@ LEGEND = {
             "predictors Z within the adjustment cells (R^2 of P on the Z "
             "groups)",
     'cells': "number of (z, v) cells of the pre-exposure model",
+    'adjustment_cells': "number of adjustment (V) cells among them; the "
+                        "n_a rule uses cells - adjustment_cells",
+
     'q': "share of the experimental sample exposed",
     'sigma': "residual SD of the outcome; effects are effect / sigma SD",
     'alpha': "level of the two-sided test",
@@ -186,18 +195,20 @@ def kappa(pibar, rho2, R=1.0, parameter='tau_E0'):
     return 1 + share(1 - pibar, parameter) * (1 - r) / r
 
 
-def expected_reliability(rho2, n_a, cells):
+def expected_reliability(rho2, n_a, cells, adjustment_cells=1):
     '''Expected reliability R* of the saturated pre-exposure rates with
-    `n_a` respondents spread evenly over `cells` (z, v) cells
-    (eq-os-na-rule); the noise term carries cells - 1 because the
-    weighted mean of the rates is estimated from the same cells.'''
-    return rho2 * n_a / (rho2 * n_a + (1 - rho2) * (cells - 1))
+    `n_a` respondents spread evenly over `cells` (z, v) cells, of which
+    `adjustment_cells` are the V cells (eq-os-na-rule). The noise term
+    carries cells - adjustment_cells = M (K - 1): the weighted mean of
+    the rates is estimated within each adjustment cell from its own K
+    groups.'''
+    return rho2 * n_a / (rho2 * n_a + (1 - rho2) * (cells - adjustment_cells))
 
 
-def n_pre(rho2, cells, R=R_TARGET):
+def n_pre(rho2, cells, R=R_TARGET, adjustment_cells=1):
     '''Pre-exposure sample at which the expected reliability reaches
     `R`: inverse of `expected_reliability`.'''
-    return (cells - 1) * (1 - rho2) / rho2 * R / (1 - R)
+    return (cells - adjustment_cells) * (1 - rho2) / rho2 * R / (1 - R)
 
 
 # ---------------------------------------------------------------------
@@ -222,9 +233,10 @@ def pilot(data, P='P', Z=None, V=None, level=None):
 
     Output
     ------
-    dict(pibar=..., rho2=..., cells=..., n_a=...) ready to be passed
-    to `calculate` (drop `n_a` to size the pre-exposure sample anew).
-    `cells` is the number of (z, v) cells observed.
+    dict(pibar=..., rho2=..., cells=..., adjustment_cells=..., n_a=...)
+    ready to be passed to `calculate` (drop `n_a` to size the
+    pre-exposure sample anew). `cells` is the number of (z, v) cells
+    observed and `adjustment_cells` the number of V cells.
     '''
     Z, V = _as_list(Z), _as_list(V)
     if not Z:
@@ -247,7 +259,9 @@ def pilot(data, P='P', Z=None, V=None, level=None):
         m = np.array([len(v) for v in rows.values()])
         pibar_v = float(w @ pi)
         signal = float(w @ (pi - pibar_v) ** 2)
-        noise = float(w @ (pi * (1 - pi) / np.maximum(m - 1, 1)))
+        # noise of the weighted spread: sum w (1 - w) eta
+        # (eq-est-noise-moments), eta the unbiased binomial variance
+        noise = float(w @ ((1 - w) * pi * (1 - pi) / np.maximum(m - 1, 1)))
         num += n_v * max(signal - noise, 0.0)
         den += n_v * pibar_v * (1 - pibar_v)
     rho2 = num / den if den > 0 else np.nan
@@ -255,7 +269,8 @@ def pilot(data, P='P', Z=None, V=None, level=None):
         warnings.warn("The predictors explain no variance of pre-exposure "
                       "net of sampling noise; rho2 set to NaN", stacklevel=2)
         rho2 = np.nan
-    return dict(pibar=pibar, rho2=float(rho2), cells=len(cells), n_a=n_a)
+    return dict(pibar=pibar, rho2=float(rho2), cells=len(cells),
+                adjustment_cells=len(set(v_keys)), n_a=n_a)
 
 
 # ---------------------------------------------------------------------
@@ -264,7 +279,8 @@ def pilot(data, P='P', Z=None, V=None, level=None):
 class calculate():
 
     def __init__(self, *, n=None, n_a=None, effect=None,
-                 pibar=.5, rho2=.10, cells=16, q=Q, sigma=SIGMA,
+                 pibar=.5, rho2=.10, cells=16, adjustment_cells=1, q=Q,
+                 sigma=SIGMA,
                  alpha=ALPHA, power=POWER, R=R_TARGET, safety=SAFETY,
                  parameter=PARAMETERS, round_to=1):
         '''
@@ -295,8 +311,11 @@ class calculate():
                  gives 0.05 to 0.20). Obtain pibar and rho2 from a
                  pilot with `pilot`.
         cells    number of (z, v) cells of the pre-exposure model
-                 (default 16, the design of the application: eight Z
-                 groups in two V cells).
+                 (default 16).
+        adjustment_cells  number of V cells among them (default 1).
+                 The n_a rule uses cells - adjustment_cells = M (K - 1)
+                 (eq-os-na-rule); the application has 16 cells in 2
+                 adjustment cells.
         q        share of the experiment exposed (default 0.5).
         sigma    residual standard deviation of the outcome (default
                  0.2); the effect is converted to d = effect / sigma
@@ -334,8 +353,9 @@ class calculate():
         design should not be fielded).
         '''
         given = dict(n=n, n_a=n_a, effect=effect, pibar=pibar, rho2=rho2,
-                     cells=cells, q=q, sigma=sigma, alpha=alpha,
-                     power=power, R=R, safety=safety)
+                     cells=cells, adjustment_cells=adjustment_cells, q=q,
+                     sigma=sigma, alpha=alpha, power=power, R=R,
+                     safety=safety)
         if n is None and effect is None:
             raise ValueError("Give `effect` (to solve for n), `n` (to solve "
                              "for the detectable effect) or both (power)")
@@ -392,10 +412,11 @@ class calculate():
         s = share(g['pibar'], par)
         if self.n_a_given:
             n_a = g['n_a']
-            R = expected_reliability(g['rho2'], n_a, g['cells'])
+            R = expected_reliability(g['rho2'], n_a, g['cells'],
+                                     g['adjustment_cells'])
         else:
             R = g['R']
-            n_a = n_pre(g['rho2'], g['cells'], R)
+            n_a = n_pre(g['rho2'], g['cells'], R, g['adjustment_cells'])
         k = kappa(g['pibar'], g['rho2'], R, par)
         out = {'parameter': par,
                **{key: g[key] for key in INPUTS if g[key] is not None},
@@ -450,7 +471,7 @@ class calculate():
                 f"(min {R.min():.2f}); the safety margin of "
                 f"{max(self.inputs['safety']):.2f} does not cover the "
                 f"excess of the simulated multipliers over the rule at "
-                f"that reliability (up to 1.66 between 0.70 and 0.85)",
+                f"that reliability (up to 1.71 between 0.70 and 0.85)",
                 stacklevel=3)
 
     # -----------------------------------------------------------------
@@ -511,7 +532,7 @@ class calculate():
     def _fmt(col, v):
         if v is None:
             return '-'
-        if col in ('n', 'n_a', 'cells') or (col == 'n_obs' and
+        if col in ('n', 'n_a', 'cells', 'adjustment_cells') or (col == 'n_obs' and
                                              isinstance(v, int)):
             return f"{int(v):,}"
         if col == 'n_obs':

@@ -1,4 +1,4 @@
-"""pewate: Pre-exposure Weighted Average Treatment Effect."""
+"""preate: Pre-exposure Weighted Average Treatment Effect."""
 
 from . import simulate
 from . import estimate

@@ -1,4 +1,4 @@
-#+TITLE: pewate: Pre-exposure Weighted Average Treatment Effect
+#+TITLE: preate: Pre-exposure Weighted Average Treatment Effect
 
 Estimation, inference, diagnostics and sensitivity analysis for the
 pre-exposure design: an experiment with random exposure =E= and outcome
@@ -23,7 +23,7 @@ Requires =numpy=, =scipy=, =polars= and =tidypolars4sci=.
 * Quick start
 
 #+begin_src python
-from pewate import simulate, estimate
+from preate import simulate, estimate
 
 sim = simulate.data(n_exp=4000, n_pre=2000, seed=1)
 fit = estimate.ate(sim.data['exp'], sim.data['pre'],
@@ -69,13 +69,13 @@ Estimates      est.     (se)      CI
 pi             0.5080  (0.0106)  [  0.4868,   0.5277]
 ate            0.1204  (0.0149)  [  0.0922,   0.1485]
 Strata parameters --------------------------------------------
-tau_E0         0.1840  (0.0483)  [  0.0905,   0.2793]
-delta_1        0.0588  (0.0466)  [ -0.0367,   0.1431]
-Delta_10      -0.1252  (0.0901)  [ -0.3067,   0.0486]
+tau_E0         0.1803  (0.0472)  [  0.0896,   0.2737]
+delta_1        0.0624  (0.0455)  [ -0.0320,   0.1446]
+Delta_10      -0.1179  (0.0877)  [ -0.2971,   0.0482]
 Population parameters ----------------------------------------
-tau_E          0.1773  (0.0494)  [  0.0823,   0.2767]
-delta          0.0441  (0.0483)  [ -0.0509,   0.1357]
-Delta         -0.1332  (0.0921)  [ -0.3157,   0.0445]
+tau_E          0.1741  (0.0484)  [  0.0821,   0.2725]
+delta          0.0483  (0.0472)  [ -0.0461,   0.1369]
+Delta         -0.1258  (0.0898)  [ -0.3059,   0.0452]
 (Assumptions: T: transport; S: separability; M: pre-exposure mean independence
  tau_E0, delta_1 among the not / the pre-exposed; assumes T and S
  tau_E, delta in the whole population, weights p(v); assumes T, S, and M)
@@ -164,9 +164,9 @@ Sensitivity: robustness values of the pooled line
 --------------------------------------------------------------
 conclusion        RV    (raw)      CI               B*
 --------------------------------------------------------------
-tau_E0 = 0     0.1148 (0.2577)  [0.0000, 0.1773]    -0.3622
-delta_1 = 0    0.0915 (0.2523)  [0.0000, 0.1625]     0.1194
-Delta_10 = 0   0.0919 (0.2477)  [0.0000, 0.1618]    -0.1252
+tau_E0 = 0     0.1154 (0.2583)  [0.0000, 0.1777]    -0.3653
+delta_1 = 0    0.0924 (0.2526)  [0.0000, 0.1632]     0.1305
+Delta_10 = 0   0.0919 (0.2477)  [0.0000, 0.1617]    -0.1214
 (raw = with the sampling noise of pi_hat and tau_hat, an
  upper bound; worst-case V rows in .robustness)
 
@@ -176,25 +176,25 @@ delta_1 against the spread of delta_1(v); the population k likewise)
 ------------------------------------------------------------------------------------------------------
 V             sigma_tau_E0  sigma_delta_1   k_tau_E0  k_delta_1  k_Delta_10  k_tau_E  k_delta  k_Delta
 ------------------------------------------------------------------------------------------------------
-partisanship        0.0475         0.1129       2.42       0.81        1.93     7.34     0.80     2.80
-ideology            0.0518         0.0121       2.22       7.58        1.78     6.74     7.43     2.57  *
+partisanship        0.0443         0.1092       2.61       0.85        2.08     7.74     0.90     2.84
+ideology            0.0510         0.0130       2.26       7.09        1.80     6.71     7.52     2.46  *
 (* = benchmark used in .tidy(): ideology)
 
 Sensitivity table (pooled RV and k against the benchmark)
 --------------------------------------------------------------
 conclusion        RV    (raw)      sigma_V      k
 --------------------------------------------------------------
-tau_E0 = 0     0.1148 (0.2577)    0.0518    2.22
-delta_1 = 0    0.0915 (0.2523)    0.0121    7.58
-Delta_10 = 0   0.0919 (0.2477)    0.0518    1.78
+tau_E0 = 0     0.1154 (0.2583)    0.0510    2.26
+delta_1 = 0    0.0924 (0.2526)    0.0130    7.09
+Delta_10 = 0   0.0919 (0.2477)    0.0510    1.80
 
 Sensitivity: population parameters (selection on gains, gamma)
 --------------------------------------------------------------
 conclusion        RV      CI                 gamma*       k
 --------------------------------------------------------------
-tau_E = 0      0.3490  [0.1621, 0.5446]   -0.3490    6.74
-delta = 0      0.0897  [0.0000, 0.2759]    0.0897    7.43
-Delta = 0      0.1332  [0.0000, 0.3157]   -0.1332    2.57
+tau_E = 0      0.3427  [0.1615, 0.5363]   -0.3427    6.71
+delta = 0      0.0981  [0.0000, 0.2782]    0.0981    7.52
+Delta = 0      0.1258  [0.0000, 0.3059]   -0.1258    2.46
 (RV = |tau_E| / pi, |delta| / (1 - pi), |Delta| in the gap-neutral direction:
  the contrast gamma in responsiveness between the pre-exposed and the not,
  at the same profile, that nulls the conclusion; gamma* its signed value;
@@ -204,8 +204,8 @@ Between-cell gap G = population - stratum, and in gamma units
 --------------------------------------------------------------
 conclusion         G      CI                 gamma_between
 --------------------------------------------------------------
-tau_E = 0     -0.0067  [-0.0223, 0.0084]   -0.0131
-delta = 0     -0.0146  [-0.0281, 0.0023]    0.0297
+tau_E = 0     -0.0062  [-0.0218, 0.0085]   -0.0122
+delta = 0     -0.0141  [-0.0276, 0.0026]    0.0286
 (G = tau_E - tau_E0, delta - delta_1: selection on gains across the measured
  profiles, identified; gamma_between = G / pi, -G / (1 - pi); ! = fragile,
  RV < |gamma_between|: within-profile selection no larger than the one
@@ -253,8 +253,17 @@ observations per arm; =diagnostics['support']= gives the breakdown.
   (=nobs_pre=), =pibar= (the estimate of =pi=), =rho2= (share of the
   variance of pre-exposure explained by =Z= within the =V= cells, net
   of the sampling noise of =pi_hat=), =cells= (used =(z, v)= cells),
-  =q= (share exposed) and =sigma= (residual SD of the outcome within
-  =(z, v, E)= cells). See "Sample size and power" for its use.
+  =adjustment_cells= (=V= rows with used cells), =q= (share exposed)
+  and =sigma= (residual SD of the outcome within =(z, v, E)= cells).
+  See "Sample size and power" for its use.
+
+- =fit.ar_set()= :: identification-robust confidence sets of
+  =tau_E0(v)= and =delta_1(v)= by inversion of the subset
+  Anderson-Rubin statistic (one row per =V= row and parameter, with
+  =low= / =high=, =-inf= / =inf= when the set is unbounded, =NaN=
+  when it is empty because every value is rejected, and a =gaps= flag
+  when it is not an interval). Valid whatever the reliability of the
+  row; the report of choice for rows with =R(v)= below 0.8.
 
 ** Tables
 
@@ -311,9 +320,17 @@ All tables are =tidypolars4sci= tibbles.
   and =k=; =tidy(population=True)= stacks it below the stratum table
   with a =target= column. =W= is the range of =Y=.
 - =fit.bias_adjusted= :: the aggregate targets as functions of the
-  violation slope =B= over a grid, with bootstrap bands; the columns
-  =tau_E=, =delta=, =Delta= read the grid value as the selection
-  contrast =gamma= (same algebra, =pi= in place of =pibar=).
+  violation slope =B= over a grid, with bootstrap bands.
+  A common slope =B= across the =V= rows gives
+  =tau_E0(B) = tau_E0 + q_tau B=, =delta_1(B) = delta_1 - q_delta B=
+  and =Delta_10(B) = Delta_10 - (q_tau + q_delta) B=, with
+  =q_tau = E[pibar(V)(1 - pibar(V))] / E[1 - pibar(V)]= and
+  =q_delta = E[pibar(V)(1 - pibar(V))] / E[pibar(V)]= over the retained
+  rows (=pibar= and =1 - pibar= with a single row). The same weights
+  enter the critical slopes =B*= and the pooled robustness values. The
+  columns =tau_E=, =delta=, =Delta= read the grid value as the
+  selection contrast =gamma=, with =tau_E + pi gamma=,
+  =delta - (1 - pi) gamma= and =Delta - gamma=.
   =fit.adjust(B)= evaluates the same at arbitrary =B=.
 
 ** Other attributes
@@ -341,7 +358,9 @@ See =help(estimate.ate)= for the full list. The main ones:
   ='logit'= (additive in =Z= and =V=, extrapolating to experimental
   cells missing from the pre-exposure sample). Prefer ='logit'= or
   ='lpm'= when the pre-exposure sample is thin per =(z, v)= cell; see
-  [[#precision][Precision of the extrapolated targets]].
+  [[#precision][Precision of the extrapolated targets]]. With these two
+  models the fitted rates are correlated, and the noise term of the
+  reliability =R(v)= uses their covariance.
 - =weights= :: ='shares'= (default), ='blocked'= or ='ivw'=.
 - =correct= :: attenuation correction for the sampling error in
   =pi_hat= (default =True=; the uncorrected estimates are always kept).
@@ -490,7 +509,7 @@ specifications to break the identifying assumption. See
 The design and its identification, estimation and sensitivity results
 are documented in the project notes
 (=01-notation-id-est-sensitivity.org=); the module docstring of
-=pewate/estimate.py= maps the notes' steps to the code.
+=preate/estimate.py= maps the notes' steps to the code.
 
 * Sample size and power
 
@@ -507,16 +526,21 @@ pre-exposure latent the experimental sample grows by the multiplier
 of pre-exposure explained by =Z= within the =V= cells and =R= the
 reliability of the estimated rates; =n = safety * kappa * n_obs=. The
 pre-exposure sample is sized so that the expected reliability
-=R* = rho2 n_a / (rho2 n_a + (1 - rho2) C)= reaches the target (0.90 by
-default), with =C= the number of =(z, v)= cells.
+=R* = rho2 n_a / (rho2 n_a + (1 - rho2) M (K - 1))= reaches the target
+(0.90 by default), with =C = K M= the number of =(z, v)= cells, =K=
+groups of =Z= in each of =M= adjustment cells (=cells= and
+=adjustment_cells= in the calculator; =M (K - 1) = C - M= is the number
+of within-cell contrasts that carry leverage, =C - 1= with a single
+adjustment cell).
 
 The calculator solves for whichever quantity is missing:
 
 #+begin_src python
-from pewate import power
+from preate import power
 
 # required samples for an effect of 0.3 SD (one row per rho2 and parameter)
-power.calculate(effect=.3, pibar=.5, rho2=[.05, .1, .2], cells=16).summary()
+power.calculate(effect=.3, pibar=.5, rho2=[.05, .1, .2], cells=16,
+                adjustment_cells=2).summary()
 
 # smallest detectable effect with given samples
 power.calculate(n=4000, n_a=1000, pibar=.5, rho2=.1, cells=16).summary()
@@ -526,7 +550,8 @@ power.calculate(n=4000, n_a=1000, effect=.3, pibar=.5, rho2=.1).summary()
 #+end_src
 
 Every numeric input (=n=, =n_a=, =effect=, =pibar=, =rho2=, =cells=,
-=q=, =sigma=, =alpha=, =power=, =R=, =safety=) accepts a single value
+=adjustment_cells=, =q=, =sigma=, =alpha=, =power=, =R=, =safety=)
+accepts a single value
 or a list; =.table= has one row per combination and per parameter,
 and =.summary()= prints the varying inputs with the solved
 quantities. Defaults: =q = 0.5=, =alpha = 0.05=, =power = 0.80=,
@@ -534,13 +559,15 @@ quantities. Defaults: =q = 0.5=, =alpha = 0.05=, =power = 0.80=,
 that reliability), =sigma = 0.2= (residual SD of the outcome, so
 that effects are given in outcome units and converted to
 =d = effect / sigma= SD; set =sigma = 1= for effects in SD units and
-=sqrt(p (1 - p))= for a binary outcome), =pibar = 0.5=, =rho2 = 0.10=
-and =cells = 16=. The last three are placeholders: obtain them from a
-pilot or an earlier pre-exposure survey with the same predictors,
+=sqrt(p (1 - p))= for a binary outcome), =pibar = 0.5=, =rho2 = 0.10=,
+=cells = 16= and =adjustment_cells = 1=. The last four are
+placeholders. Obtain them from a pilot or an earlier pre-exposure
+survey with the same predictors,
 
 #+begin_src python
 inputs = power.pilot(sim.data['pre'], P='P', Z=['interest', 'education'],
-                     V=['partisanship', 'ideology'])   # pibar, rho2, cells, n_a
+                     V=['partisanship', 'ideology'])
+# pibar, rho2, cells, adjustment_cells, n_a
 power.calculate(effect=.3, **{k: v for k, v in inputs.items() if k != 'n_a'})
 #+end_src
 
@@ -552,7 +579,8 @@ effect, or (dropping =n= and =n_a=) the samples of a new study with
 the same predictors and outcome:
 
 #+begin_src python
-pars = fit.power_parameters          # n, n_a, pibar, rho2, cells, q, sigma
+pars = fit.power_parameters
+# n, n_a, pibar, rho2, cells, adjustment_cells, q, sigma
 power.calculate(**pars).summary()                 # detectable effect
 power.calculate(effect=.3, **pars).summary()      # power
 new = {k: v for k, v in pars.items() if k not in ('n', 'n_a')}
