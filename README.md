@@ -19,7 +19,7 @@ This package implements the method proposed in
 
 ## Website
 
-[preate documentation](https://preate.frilledwave16.chatgpt.site/) · [Quick start](#quick-start)
+[preate documentation](https://www.diogoferrari.com/preate/) · [Quick start](#quick-start)
 
 ## Details
 
@@ -280,3 +280,7 @@ python -m mkdocs serve -f website/mkdocs.yml
 Open the local URL printed by MkDocs. To generate the static site in
 `website/dist/`, run `python -m mkdocs build --strict -f website/mkdocs.yml`.
 The build reads the public signatures and docstrings from `preate/`.
+
+To publish from the repository root, run
+`python -m mkdocs gh-deploy --strict -f website/mkdocs.yml`.
+GitHub Pages serves the root of the `gh-pages` branch under `/preate/`.

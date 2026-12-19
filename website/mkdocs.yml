@@ -1,4 +1,5 @@
 site_name: preate
+site_url: https://www.diogoferrari.com/preate/
 site_description: Estimate first and repeated exposure effects in information experiments with Python.
 site_dir: dist
 repo_url: https://github.com/DiogoFerrari/preate
