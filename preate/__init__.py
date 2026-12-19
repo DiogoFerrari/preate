@@ -1,4 +1,4 @@
-"""preate: Pre-exposure Weighted Average Treatment Effect."""
+"""preate: Pre-exposure Strata Average Treatment Effects."""
 
 from . import simulate
 from . import estimate

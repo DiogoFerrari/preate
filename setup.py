@@ -13,5 +13,5 @@ setup(
     version='1.000',
     # The license can be anything you like
     license='MIT',
-    description='Pre-exposure Weighted Average Treatment Effect',
+    description='Pre-exposure Strata Average Treatment Effects',
 )

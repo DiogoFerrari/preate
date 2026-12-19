@@ -1,4 +1,4 @@
-#+TITLE: preate: Pre-exposure Weighted Average Treatment Effect
+#+TITLE: preate: Pre-exposure Strata Average Treatment Effects
 
 Estimation, inference, diagnostics and sensitivity analysis for the
 pre-exposure design: an experiment with random exposure =E= and outcome
