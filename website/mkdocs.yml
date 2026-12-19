@@ -1,0 +1,50 @@
+site_name: preate
+site_description: Estimate first and repeated exposure effects in information experiments with Python.
+site_dir: dist
+repo_url: https://github.com/DiogoFerrari/preate
+repo_name: DiogoFerrari/preate
+edit_uri: ""
+copyright: Diogo Ferrari · MIT License
+nav:
+  - Overview: index.md
+  - Usage:
+      - Installation: installation.md
+      - Quick start: quick-start.md
+      - Diagnostics: diagnostics.md
+      - Sensitivity analysis: sensitivity.md
+      - Planning a study: planning.md
+  - Methods: methods.md
+  - API reference:
+      - Estimation: estimate.md
+      - Simulation: simulate.md
+      - Power analysis: power.md
+  - Citation: citation.md
+theme:
+  name: material
+  logo: mark.svg
+  favicon: mark.svg
+  font: false
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - content.code.copy
+    - toc.follow
+    - search.highlight
+  palette:
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+extra_css: [style.css]
+extra_javascript: [mixture.js]
+markdown_extensions:
+  - attr_list
+  - md_in_html
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - admonition
+hooks: [reference.py]

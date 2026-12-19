@@ -17,6 +17,10 @@ This package implements the method proposed in
 
 ```
 
+## Website
+
+[preate documentation](https://preate.frilledwave16.chatgpt.site/) · [Quick start](#quick-start)
+
 ## Details
 
 In surveys that include information experiments (experiments that expose subjects to some type of information), some subjects may have been *pre-exposed* to the information. That is, they may have encountered it outside the study before the experiment began. Others may encounter the information for the first time during the experiment. The average treatment effect (ATE) of the experiment therefore mixes two different effects: the effect of a first exposure among those not pre-exposed, and the effect of a repeated exposure among those already pre-exposed. The weight of each effect depends on how far the information had spread before the study.
@@ -262,3 +266,17 @@ pre-exposure would need (`n_obs`), times a safety margin of 1.25, and
 stronger predictors of pre-exposure shrink `kappa`. `pibar` and `rho2`
 come from a pilot or an earlier survey with the same predictors,
 through `power.pilot`.
+
+## Documentation website
+
+The MkDocs Material site lives in [website/](website/). From the repository
+root, run these commands in a Python 3.10+ virtual environment.
+
+```bash
+python -m pip install -r website/requirements.txt
+python -m mkdocs serve -f website/mkdocs.yml
+```
+
+Open the local URL printed by MkDocs. To generate the static site in
+`website/dist/`, run `python -m mkdocs build --strict -f website/mkdocs.yml`.
+The build reads the public signatures and docstrings from `preate/`.

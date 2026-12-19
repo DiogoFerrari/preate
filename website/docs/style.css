@@ -1,0 +1,58 @@
+:root > * {
+  --md-primary-fg-color: #a41034;
+  --md-primary-fg-color--dark: #720d29;
+  --md-accent-fg-color: #cb204d;
+  --md-text-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --md-code-font: "SFMono-Regular", Consolas, monospace;
+}
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #ff9eb3;
+  --md-accent-fg-color: #ffbdcb;
+}
+.md-typeset {line-height: 1.62}
+.md-typeset h1,.md-typeset h2 {
+  font-weight: 650;
+  color: var(--md-default-fg-color);
+  border-bottom: 1px solid var(--md-default-fg-color--lighter);
+  padding-bottom: .35em;
+  margin-bottom: .7em;
+}
+.md-typeset h2 {font-size: 1.48em}
+.md-typeset h3 {font-weight: 600}
+.md-tabs__link {opacity: .9}
+.md-tabs__item--active .md-tabs__link {font-weight: bold; opacity: 1}
+.md-typeset pre > code {border-radius: .25rem; padding: 1em}
+.md-typeset .highlight .kn,.md-typeset .highlight .k {color:var(--md-typeset-a-color);font-weight: bold}
+.hero {
+  background: radial-gradient(ellipse at 25% 115%, #a41034, transparent 70%), linear-gradient(110deg,#530b22,#240914);
+  color: white;
+  display:grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 7%;
+  padding: 2.1rem 5%;
+  align-items: center;
+  border-radius: .38rem;
+}
+.hero h1 {font: bold clamp(3.5rem,7vw,5rem)/1 Georgia,serif; color:white; letter-spacing:-.045em; border:0; padding:0; margin:0}
+.intro p:first-of-type {font: 1.42rem/1.24 Georgia,serif; margin:.58rem 0 1.45rem;max-width:20rem}
+.intro p:last-child {display:flex;gap:.6rem;flex-wrap:wrap;margin:0}
+.intro a {padding:.46rem .88rem; border:1px solid #ffffff85; border-radius:.22rem; font-weight:600; font-size:.74rem; color:white}
+.intro .start {background:white;color:#840d2d}
+.intro a:hover,.intro a:focus-visible {background:#ffd7df;color:#620a22}
+.plot {font-size:.78rem}
+.plot svg {display:block;width:100%;margin-top:.6rem}
+.readout,.plot label {display:flex; justify-content:space-between; align-items:baseline}
+.plot output {font-variant-numeric:tabular-nums; font-weight:600}
+.readout output {font-size:1.25rem}
+.plot input {display:block; width:calc(87.14% + 16px);margin:0 0 .48rem calc(9.05% - 8px);accent-color:#ffb4b8;cursor:pointer}
+.columns {display:grid;grid-template-columns:1.35fr 1fr;gap:6%;margin-top:1.8rem}
+.columns > div {min-width:0}
+.columns h2 {margin-top:0}
+@media(max-width: 46rem){
+  .hero,.columns {grid-template-columns:1fr;gap:1.45rem}
+  .hero {padding:1.4rem 6%}
+  .intro p:first-of-type {font-size:1.16rem;margin-bottom:1rem}
+  .intro a {padding:.45rem .62rem}
+  .readout output {font-size:1rem}
+  .plot {font-size:.72rem}
+}
