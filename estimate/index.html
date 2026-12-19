@@ -1,0 +1,1935 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Estimate first and repeated exposure effects in information experiments with Python.">
+      
+      
+      
+        <link rel="canonical" href="https://www.diogoferrari.com/preate/estimate/">
+      
+      
+        <link rel="prev" href="../methods/">
+      
+      
+        <link rel="next" href="../simulate/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../mark.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>Estimation - preate</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../style.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#preateestimate" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="preate" class="md-header__button md-logo" aria-label="preate" data-md-component="logo">
+      
+  <img src="../mark.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            preate
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Estimation
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/DiogoFerrari/preate" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    DiogoFerrari/preate
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../installation/" class="md-tabs__link">
+          
+  
+  
+  Usage
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../methods/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Methods
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="./" class="md-tabs__link">
+          
+  
+  
+  API reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../citation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Citation
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="preate" class="md-nav__button md-logo" aria-label="preate" data-md-component="logo">
+      
+  <img src="../mark.svg" alt="logo">
+
+    </a>
+    preate
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/DiogoFerrari/preate" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    DiogoFerrari/preate
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Usage
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Usage
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sensitivity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sensitivity analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../planning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Planning a study
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    API reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Estimation
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Estimation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#estimateate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.ate
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.ate">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ateadjust" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.adjust
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atear_set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.ar_set
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atenobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.nobs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atenobs_pre" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.nobs_pre
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atepower_parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.power_parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atetidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atecompare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.compare
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atesummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atesummary_tidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.summary_tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#estimatesensitivity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.sensitivity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.sensitivity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sensitivitytidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sensitivity.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sensitivitysummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sensitivity.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#estimateselect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.select
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.select">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selecttidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_estimates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_estimates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_distance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_distance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectsummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../simulate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Simulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../power/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../citation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Citation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#estimateate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.ate
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.ate">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ateadjust" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.adjust
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atear_set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.ar_set
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atenobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.nobs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atenobs_pre" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.nobs_pre
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atepower_parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.power_parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atetidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atecompare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.compare
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atesummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#atesummary_tidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ate.summary_tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#estimatesensitivity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.sensitivity
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.sensitivity">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sensitivitytidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sensitivity.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sensitivitysummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        sensitivity.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#estimateselect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        estimate.select
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="estimate.select">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#selecttidy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.tidy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_estimates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_estimates
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_distance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_distance
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectplot_summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.plot_summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#selectsummary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        select.summary
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="preateestimate">preate.estimate</h1>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">preate</span><span class="w"> </span><span class="kn">import</span> <span class="n">estimate</span>
+</code></pre></div>
+<h2 id="estimateate">estimate.ate</h2>
+<div class="highlight"><pre><span></span><code><span class="n">estimate</span><span class="o">.</span><span class="n">ate</span><span class="p">(</span><span class="n">data_exp</span><span class="p">,</span> <span class="n">data_pre</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">Y</span><span class="o">=</span><span class="s1">&#39;Y&#39;</span><span class="p">,</span> <span class="n">E</span><span class="o">=</span><span class="s1">&#39;E&#39;</span><span class="p">,</span> <span class="n">P</span><span class="o">=</span><span class="s1">&#39;P&#39;</span><span class="p">,</span> <span class="n">Z</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">V</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="n">levels</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s1">&#39;cells&#39;</span><span class="p">,</span> <span class="n">model_pre</span><span class="o">=</span><span class="s1">&#39;saturated&#39;</span><span class="p">,</span> <span class="n">weights</span><span class="o">=</span><span class="s1">&#39;shares&#39;</span><span class="p">,</span>
+    <span class="n">correct</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">R_floor</span><span class="o">=</span><span class="mf">0.3</span><span class="p">,</span> <span class="n">min_cell_pre</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">min_cell_exp</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+    <span class="n">exclude_anchors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">anchor_z</span><span class="o">=</span><span class="mf">2.0</span><span class="p">,</span> <span class="n">boot</span><span class="o">=</span><span class="mi">2000</span><span class="p">,</span> <span class="n">boot_pre</span><span class="o">=</span><span class="s1">&#39;nonparametric&#39;</span><span class="p">,</span>
+    <span class="n">ci</span><span class="o">=</span><span class="mf">0.95</span><span class="p">,</span> <span class="n">ci_method</span><span class="o">=</span><span class="s1">&#39;percentile&#39;</span><span class="p">,</span> <span class="n">linearity_boot</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">benchmark</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="n">B_grid</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Estimate (tau_E0, delta_1, pi) from an experimental sample and a
+pre-exposure sample.
+
+Input
+-----
+data_exp  experimental sample (tibble / polars / pandas) with
+          Y, E, Z and V; or a dict {&#39;exp&#39;: ..., &#39;pre&#39;: ...} such
+          as simulate.data(...).data, in which case data_pre is
+          taken from the dict.
+data_pre  pre-exposure sample with P, Z and V.
+
+Y, E, P  column names of the outcome, the exposure (0/1 or two
+         labels) and the pre-exposure indicator (same).
+Z        list of column names of the pre-exposure predictors
+         (discrete). Required.
+V        list of column names of the adjustment variables
+         (discrete). None for the unconditional analysis.
+levels   dict {column: label coded 1} to override the automatic
+         coding of Y (if binary), E and P. By default the level
+         matching a positive label (yes/1/true/favor/...) or the
+         last level is coded 1; the coding is printed in the
+         summary.
+
+method   &#39;cells&#39;: the cell-by-cell estimator (Steps E1-E5).
+         &#39;regression&#39;: the interaction outcome model, baseline
+         saturated in (z, v) cells, E x [beta_0v + beta_piv
+         pi_hat] with V saturated (eq. linear-model-full-v);
+         everything else (R, weights, aggregation) is shared.
+model_pre  &#39;saturated&#39; (cell means of P; default), &#39;lpm&#39; or
+         &#39;logit&#39; (additive in Z and V dummies; extrapolates to
+         experimental cells missing from the pre-exposure
+         sample, at the cost of the functional form). Prefer
+         &#39;logit&#39; or &#39;lpm&#39; when the pre-exposure sample is thin
+         per cell (a warning reports a low pooled reliability):
+         the saturated pi_hat is then noisy and the attenuation
+         correction inflates the variance of tau_E0 and delta_1.
+weights  cell weights within v for the line of Step E3:
+         &#39;shares&#39; p_hat(z|v) (default), &#39;blocked&#39;
+         p_hat(z|v) q(1-q), or &#39;ivw&#39; 1/nu_hat.
+correct  apply the attenuation correction of Step E4. Both the
+         corrected (main) and uncorrected estimates are kept.
+R_floor  rows v with reliability R(v) below this are treated as
+         lacking leverage and trimmed from the stratum averages
+         (their weight share is reported).
+min_cell_pre  cells (z, v) with fewer pre-exposure-sample
+         observations are dropped (saturated model only).
+min_cell_exp  minimum experimental observations per arm and
+         cell.
+exclude_anchors  drop anchor cells (pi_hat within anchor_z
+         standard errors of 0 or 1) from the line, so the
+         anchor comparison is out of sample.
+
+boot     bootstrap replications (0 to skip). boot_pre is
+         &#39;nonparametric&#39; (resample within cells) or &#39;parametric&#39;
+         (binomial draws of the cell means).
+ci       confidence level. ci_method &#39;percentile&#39;, &#39;bc&#39;
+         (bias-corrected percentile) or &#39;normal&#39;. With
+         correct=True the intervals of tau_E0, delta_1 and
+         Delta_10 (aggregate and per v) under &#39;percentile&#39; and
+         &#39;bc&#39; are pivoted on the uncorrected estimate, where
+         the bootstrap replicates centre.
+linearity_boot  replications for the linearity test null
+         (default: boot).
+benchmark  name of the V variable used as external benchmark
+         for the robustness values; default: the strongest.
+B_grid   grid of violation slopes for the bias-adjusted curves
+         (default: 41 points between -2|b| and 2|b|).
+seed     integer seed.
+
+Output
+------
+An object with tibbles `estimates`, `bounds`, `by_v`, `cells`,
+`sensitivity`, `bias_adjusted`, dicts `diagnostics`, `boot`
+(replicates), `info`, `parameters_latex` (LaTeX code of each
+parameter of `estimates`, e.g. &#39;tau_E0&#39;: &#39;$\tau_0^E$&#39;), the
+property `power_parameters` (planning inputs of
+`power.calculate` estimated from the fit), and the method
+`ar_set()` (identification-robust confidence sets of the
+per-row stratum effects).
+</code></pre></div>
+<h3 id="ateadjust">ate.adjust</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">adjust</span><span class="p">(</span><span class="n">B</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Bias-adjusted aggregate estimates over violation slopes B
+(eq. sensitivity-bias-V-averaged):
+    tau_E0(B) = tau_E0 + q_tau B
+    delta_1(B) = delta_1 - q_delta B
+    Delta_10(B) = Delta_10 - (q_tau + q_delta) B
+with q_tau = E[pibar(V)(1 - pibar(V))] / E[1 - pibar(V)] and
+q_delta = E[pibar(V)(1 - pibar(V))] / E[pibar(V)] over the
+retained rows (pibar and 1 - pibar in a single row), and with
+bootstrap bands (pivoted on the uncorrected line when the
+attenuation correction is on, as in `_ci`). The population
+parameters share the algebra with the selection contrast gamma
+in place of B (eq. senspop-adjusted, gamma_E = gamma_delta =
+gamma for Delta): the columns tau_E, delta, Delta read the grid
+value as gamma.
+</code></pre></div>
+<h3 id="atear_set">ate.ar_set</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">ar_set</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">points</span><span class="o">=</span><span class="mi">401</span><span class="p">,</span> <span class="n">b_points</span><span class="o">=</span><span class="mi">401</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Identification-robust confidence sets for tau_E0(v) and
+delta_1(v) by inversion of the subset Anderson-Rubin statistic
+(supp-material, Z-relevance, eq-os-ar-statistic). For a
+hypothesized value a_0,
+    AR(a_0) = min_b sum_z (tau_z - a_0 - b x_z)^2 / (nu_z + b^2 psi_z),
+with x_z = pi_z for tau_E0 and x_z = pi_z - 1 for delta_1, is
+compared with the chi^2 quantile on K_v - 1 degrees of freedom.
+The set is read off a grid of `points` values of a_0 centred on
+the corrected estimate and widened until both ends are
+rejected (or declared unbounded); the minimum over b is taken
+on a grid of `b_points` slopes, refined by a bounded search,
+together with the limit sum_z x_z^2 / psi_z at |b| -&gt; inf. The
+set is valid whatever the reliability of the row; it is
+unbounded on a side (low = -inf or high = inf) when the rates
+do not separate beyond their sampling error, and it may have
+gaps, which `gaps` flags (low and high are then its hull).
+nu_z and psi_z = eta_z are the cell variances; the covariance
+of the fitted rates under a parametric pi model is ignored.
+
+Output: tibble with one row per V row with two or more used
+cells and per parameter: v, parameter, K, df, estimate, low,
+high, gaps, crit, alpha (default: 1 - ci).
+</code></pre></div>
+<h3 id="atenobs">ate.nobs</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">nobs</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Experimental observations in the cells used by the outcome
+model (both arms, cells passing the support and anchor filters).
+Rows dropped for missing values or unused cells are excluded;
+`n[&#39;exp&#39;]` is the count before the cell filter.
+</code></pre></div>
+<h3 id="atenobs_pre">ate.nobs_pre</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">nobs_pre</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Pre-exposure observations used by the pi model: those in the
+used cells for the saturated model, all rows for the additive
+lpm/logit (every row informs every fitted cell).
+</code></pre></div>
+<h3 id="atepower_parameters">ate.power_parameters</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">power_parameters</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Planning inputs of `power.calculate` estimated from the fit,
+as a dict ready to be unpacked into the calculator:
+
+  n      experimental observations in the used cells (nobs).
+  n_a    pre-exposure observations used by the pi model
+         (nobs_pre).
+  pibar  share pre-exposed, the estimate of pi.
+  rho2   share of the variance of pre-exposure explained by Z
+         within the V cells: the spread of pi_hat(z, v) across
+         z within v, net of its sampling noise, relative to
+         pibar(v) (1 - pibar(v)), pooled over v; cells are
+         weighted by their experimental shares, as in the line
+         of Step E3. NaN when the predictors explain no
+         variance net of noise (`power.calculate` then rejects
+         it).
+  cells  number of (z, v) cells used.
+  adjustment_cells  number of V rows with used cells (the M of
+         the n_a rule, eq-os-na-rule).
+  q      share exposed in the used cells.
+  sigma  residual SD of the outcome: the SD of Y pooled within
+         (z, v, E) cells.
+
+`power.calculate(**fit.power_parameters)` gives the smallest
+effect the fielded design detects and, with `effect=`, its
+power; drop `n` and `n_a` to size a new study with the same
+predictors.
+</code></pre></div>
+<h3 id="atetidy">ate.tidy</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">tidy</span><span class="p">()</span>
+</code></pre></div>
+<h3 id="atecompare">ate.compare</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">compare</span><span class="p">(</span><span class="n">truth</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Error and coverage against the truth.
+
+truth  a simulate.data object (its truth() is used) or a tibble
+       with columns &#39;parameter&#39; and &#39;true&#39;.
+</code></pre></div>
+<h3 id="atesummary">ate.summary</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">summary</span><span class="p">(</span><span class="n">diagnostics</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">sensitivity</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">bounds</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">population</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">strata</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">uncorrected</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">sep_line</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Print the estimates.
+
+diagnostics  also print the diagnostics block (balance,
+             support, leverage, linearity, bounds, anchors).
+sensitivity  also print the sensitivity block
+             (fit.sensitivity.summary()).
+bounds       print the pooled sharp bounds (fit.bounds) of the
+             stratum parameters tau_E0, delta_1, Delta_10 and,
+             when they differ, of the population parameters
+             tau_E, delta, Delta, with the bootstrap interval
+             of the identified set.
+population   include the population parameters tau_E, delta,
+             Delta in the estimates table, the bounds block
+             and the sensitivity block (their
+             selection-on-gains analysis).
+strata       include the stratum parameters tau_E0, delta_1,
+             Delta_10 in the same three places.
+uncorrected  also list the _unc versions (without the
+             attenuation correction) of the parameters shown.
+sep_line     separate the groups of the estimates table
+             (strata, population, uncorrected) with a titled
+             line.
+</code></pre></div>
+<h3 id="atesummary_tidy">ate.summary_tidy</h3>
+<div class="highlight"><pre><span></span><code><span class="n">ate</span><span class="o">.</span><span class="n">summary_tidy</span><span class="p">()</span>
+</code></pre></div>
+<h2 id="estimatesensitivity">estimate.sensitivity</h2>
+<div class="highlight"><pre><span></span><code><span class="n">estimate</span><span class="o">.</span><span class="n">sensitivity</span><span class="p">(</span><span class="n">table</span><span class="p">,</span> <span class="n">robustness</span><span class="p">,</span> <span class="n">benchmarks</span><span class="p">,</span> <span class="n">benchmark</span><span class="p">,</span> <span class="n">population</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="n">W</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Sensitivity results of an `ate` fit (`fit.sensitivity`).
+
+tidy()       tibble with one row per conclusion (tau_E0 = 0,
+             delta_1 = 0, Delta_10 = 0): the pooled robustness
+             value RV, its SE, interval and raw upper bound RV_raw
+             (with the sampling noise of pi_hat and tau_hat left
+             in), the critical slope B_critical, and sigma_V and
+             k = RV / sigma_V against the benchmark variable; with
+             several V variables, one column k_&lt;variable&gt; each.
+summary()    print the robustness values, the benchmark table
+             (sigma_V and k for every V variable) and the table
+             above.
+robustness   tibble of the RVs, aggregate and worst-case over the
+             V rows.
+benchmarks   tibble with one row per V variable: the spread of
+             the fitted tau_E0(v) and delta_1(v) across its levels
+             and the k of every conclusion; `benchmark` flags the
+             reference variable (the strongest modifier of
+             tau_E0(v), or the `benchmark` option of `ate`).
+benchmark    name of the reference variable (None without V).
+population   tibble of the selection-on-gains analysis of the
+             population parameters (notes, &quot;Targets (tau_E,
+             delta)&quot;), one row per conclusion (tau_E = 0, delta =
+             0, Delta = 0): RV = |tau_E| / pi, |delta| / (1 - pi),
+             |Delta| (gap-neutral direction), the selection
+             contrast gamma between the strata at the same profile
+             that nulls the conclusion, with SE and interval;
+             gamma_critical (signed); the between-cell gap G =
+             tau_E - tau_E0 (delta - delta_1) with interval and in
+             gamma units gamma_between = G / pi (-G / (1 - pi));
+             fragile = RV &lt; |gamma_between|; attainable = RV &lt;= 2W
+             with W the range of Y; sigma_V and k against the
+             benchmark (tau_E and Delta against sigma_tau_E0,
+             delta against sigma_delta_1).
+W            range of the outcome (max - min).
+</code></pre></div>
+<h3 id="sensitivitytidy">sensitivity.tidy</h3>
+<div class="highlight"><pre><span></span><code><span class="n">sensitivity</span><span class="o">.</span><span class="n">tidy</span><span class="p">(</span><span class="n">population</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>One row per conclusion: pooled RV, interval, raw upper
+bound, critical value, sigma_V and k (see the class doc). With
+population=True the population rows are stacked below the
+stratum rows (column `target`; columns missing on one side are
+null).
+</code></pre></div>
+<h3 id="sensitivitysummary">sensitivity.summary</h3>
+<div class="highlight"><pre><span></span><code><span class="n">sensitivity</span><span class="o">.</span><span class="n">summary</span><span class="p">(</span><span class="n">population</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">strata</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Print the robustness values, the per-V benchmark table and
+the final table; population=False omits the population
+parameters, strata=False the stratum parameters.
+</code></pre></div>
+<h2 id="estimateselect">estimate.select</h2>
+<div class="highlight"><pre><span></span><code><span class="n">estimate</span><span class="o">.</span><span class="n">select</span><span class="p">(</span><span class="n">data_exp</span><span class="p">,</span> <span class="n">data_pre</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">Y</span><span class="o">=</span><span class="s1">&#39;Y&#39;</span><span class="p">,</span> <span class="n">E</span><span class="o">=</span><span class="s1">&#39;E&#39;</span><span class="p">,</span> <span class="n">P</span><span class="o">=</span><span class="s1">&#39;P&#39;</span><span class="p">,</span> <span class="n">Z</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">V</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="n">X</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">min_Z</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">max_Z</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">max_V</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">include_no_V</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="p">(</span><span class="s1">&#39;tau_E0&#39;</span><span class="p">,</span>
+    <span class="s1">&#39;delta_1&#39;</span><span class="p">),</span> <span class="n">criterion</span><span class="o">=</span><span class="s1">&#39;sum&#39;</span><span class="p">,</span> <span class="n">boot</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span> <span class="n">refit_boot</span><span class="o">=</span><span class="mi">2000</span><span class="p">,</span> <span class="n">refit</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">gates</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">keep_fits</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">verbose</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">seed</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="o">**</span><span class="n">options</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Search the Z / V specification that gives the most precise
+strata parameters among the combinations that pass the
+diagnostics and the sensitivity checks.
+
+Every admissible pair (Z subset, V subset) built from the
+candidate lists is fit with `ate` and a short bootstrap. The
+combinations are then ranked (1) by whether they pass all the
+gates below, (2) by the number of gates passed, and (3) by the
+width of the confidence intervals of the strata parameters,
+the main criterion. The best combination is refit with the
+full bootstrap.
+
+Input
+-----
+data_exp, data_pre, Y, E, P  as in `ate`.
+Z        candidate pre-exposure predictors (list of column
+         names). Required unless X is given.
+V        candidate adjustment variables. May overlap with Z:
+         a variable is never used in both roles at once.
+X        candidates for either role: every X variable is tried
+         both as a Z and as a V (never both at once in one
+         combination). Variables given only in Z or only in V
+         keep their role. X may be given alone or with Z and V.
+min_Z, max_Z   size range of the Z subsets (default 1 to 2).
+max_V    largest V subset (default 2). include_no_V also tries
+         the unconditional analysis (V = none).
+target   strata parameters whose interval width is minimised:
+         any of &#39;tau_E0&#39;, &#39;delta_1&#39;, &#39;Delta_10&#39; (default the
+         first two).
+criterion  &#39;sum&#39; (default) or &#39;max&#39; of the target widths. The
+         width is the normal-approximation width 2 z se from
+         the screening bootstrap, which is stable with few
+
+ replications; the refit uses your ci_method.
+boot     screening bootstrap replications per combination
+         (default 300; the linearity test uses the same).
+refit_boot, refit  replications of the final fit of the best
+         combination (default 2000); refit=False skips it.
+gates    dict overriding SELECT_GATES:
+           linearity_alpha  fail if the global linearity p-value
+                            is below this (None to skip)
+           R_pool           minimum pooled reliability of pi_hat
+           max_trimmed      maximum weight share trimmed for
+                            lack of leverage (tau_E0 or delta_1)
+           max_dropped      maximum share of experimental units
+                            in dropped cells
+           bounds           fail if in any retained V row the
+                            interval of tau_E0(v) or delta_1(v)
+                            is disjoint from the bootstrap range
+                            of its sharp-bounds intersection
+                            (falsification beyond sampling noise;
+                            the point intersection alone empties
+                            by noise with many cells per row)
+           rv_positive      fail if the pooled robustness value
+                            of a target is 0. Off by default: the
+                            noise-corrected RV clips to 0 by
+                            chance when separability holds
+           min_k            minimum benchmark ratio k = RV /
+                            sigma_V of the targets (None to skip)
+         The robustness values and k are always reported; with
+         the default gates, sensitivity enters the table, not
+         the ranking.
+keep_fits  keep the screening `ate` objects in `fits`.
+verbose  print each combination as it is fit.
+seed     integer seed.
+options  any other `ate` option (method, model_pre, weights,
+         correct, R_floor, ci, ci_method, levels, ...), applied
+         to every fit.
+
+Output
+------
+An object with:
+  .table   tibble, one row per combination, ranked: Z, V (lists
+           of names; [&#39;&#39;] for no V), sizes, estimates and SEs
+           of the strata and the population parameters,
+           the width criterion, the gate metrics, one ok_&lt;gate&gt;
+           flag per active gate, n_pass, pass_all, rank, and
+           the error message of combinations that failed to fit.
+  .active_gates  names of the gates in use.
+  .pools   dict(Z=[...], V=[...]) of the variables tried in
+           each role (the candidates plus X).
+  .best    dict(Z=[...], V=[...]) of the top-ranked combination.
+  .fit     the refit `ate` object of the best combination
+           (None when refit=False).
+  .fits    dict {(Z tuple, V tuple): screening ate} if kept.
+  .tidy()  the table as a tidy tibble; tidy(long=True) has one
+           row per combination and parameter.
+  .summary()  print the ranked table.
+  .plot()  compare the interval widths across combinations.
+  .plot_estimates()  estimates and intervals of the strata
+           parameters across combinations, one panel each.
+  .plot_distance()  absolute distance of the strata (and
+           population) parameters from the ATE across
+           combinations.
+  .plot_summary()  the default plot_estimates panels plus the
+           default plot_distance panel.
+</code></pre></div>
+<h3 id="selecttidy">select.tidy</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">tidy</span><span class="p">(</span><span class="n">long</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Tidy tibble of the ranked combinations.
+
+long=False  one row per combination: rank, Z and V (lists of
+            column names; [&#39;&#39;] for no V), pass_all,
+            n_pass (number of gates passed), width, and for
+            each of pi, ate, the strata parameters tau_E0,
+            delta_1, Delta_10 and the population parameters
+            tau_E, delta, Delta the
+            estimate, _se, _low, _high (the interval of the
+            screening fit, under ci_method) and _width (2 z se,
+            the ranking width), the gate metrics, one ok_&lt;gate&gt;
+            flag per active gate and error (the same as
+            `table`).
+long=True   one row per combination and parameter: rank, Z, V,
+            pass_all, n_pass, n_gates, width, parameter,
+            estimate, se, ci_low, ci_high, ci_width.
+</code></pre></div>
+<h3 id="selectplot">select.plot</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">plot</span><span class="p">(</span><span class="n">n</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">parameters</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">ax</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">criterion</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Compare the confidence interval widths across combinations.
+
+One row per combination, best at the top, labelled &quot;Z | V&quot;.
+A bar shows the width criterion (sum or max of the target
+widths; filled when every gate is passed, hollow otherwise)
+and a marker shows the CI width of each parameter. The number
+of gates passed is printed at the right of each row.
+
+n           number of top-ranked combinations (None for all).
+            Combinations without a finite width are skipped.
+parameters  parameters whose widths are drawn (default: the
+            targets of the selection); any of pi, ate, tau_E0,
+            delta_1, Delta_10, tau_E, delta, Delta.
+ax          matplotlib Axes to draw on (default: a new figure
+            sized to the number of rows).
+criterion   draw the criterion bar.
+
+Returns the Axes.
+</code></pre></div>
+<h3 id="selectplot_estimates">select.plot_estimates</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">plot_estimates</span><span class="p">(</span><span class="n">min_pass</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">ate</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">parameters</span><span class="o">=</span><span class="p">(</span><span class="s1">&#39;tau_E0&#39;</span><span class="p">,</span>
+    <span class="s1">&#39;delta_1&#39;</span><span class="p">),</span> <span class="n">population</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">ci</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">panels</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">axes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annotate</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Estimates and confidence intervals of the strata parameters
+across combinations.
+
+The (Z, V) combinations are the categories of the y axis
+(labelled &quot;Z | V&quot;, best at the top). Each parameter is drawn
+with its estimate and interval from the screening fit (under
+ci_method), either in one panel per parameter (panels=True,
+default) or all in one plot (panels=False: one colour and
+marker per parameter, with a legend). Filled markers: every gate
+passed; hollow: some gate failed. The number of gates passed
+is printed at the right.
+
+min_pass    keep the combinations that pass at least this many
+            gates (default 5, capped at the number of active
+            gates, so the default keeps those passing all).
+n           at most this many top-ranked combinations (default
+            10; None for all that qualify). The title says
+            when only the first n of those qualifying are shown.
+ate         include the ATE, first (default True).
+parameters  parameters after the ATE (default the strata
+            parameters tau_E0 and delta_1); any of pi, ate,
+            tau_E0, delta_1, Delta_10, tau_E, delta, Delta.
+population  also draw, after them, the population counterpart
+            of each stratum parameter in `parameters` (tau_E
+            for tau_E0, delta for delta_1, Delta for Delta_10;
+            default False).
+ci          draw the confidence intervals (default True);
+            False shows the point estimates only.
+panels      True (default): one panel per parameter, side by
+            side, sharing the y axis; False: one plot with
+            the parameters overlaid.
+axes        matplotlib Axes to draw on: one Axes when
+            panels=False, a sequence with one Axes per
+            parameter when panels=True (default: a new figure).
+annotate    print the gates passed at the right (default True).
+
+Returns the array of Axes (panels=True) or the Axes.
+</code></pre></div>
+<h3 id="selectplot_distance">select.plot_distance</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">plot_distance</span><span class="p">(</span><span class="n">min_pass</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">parameters</span><span class="o">=</span><span class="p">(</span><span class="s1">&#39;tau_E0&#39;</span><span class="p">,</span> <span class="s1">&#39;delta_1&#39;</span><span class="p">),</span>
+    <span class="n">population</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">ci</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">ax</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">annotate</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Absolute distance of the strata and the population parameters
+from the ATE across combinations, in one panel.
+
+The y axis is that of `plot_estimates` (the &quot;Z | V&quot;
+combinations, best at the top); the x axis is |estimate -
+ATE| of the same combination, with a line at zero. One colour
+and marker per parameter, with a legend. Filled markers:
+every gate passed; hollow: some gate failed. The number of
+gates passed is printed at the right.
+
+min_pass, n, parameters  as in `plot_estimates` (the ATE
+            itself is not drawn).
+population  also draw the population counterpart of each
+            stratum parameter (default False).
+ci          draw intervals of the absolute distances (default
+            False). The interval of the signed distance comes
+            from the joint bootstrap replicates of the
+            parameter and the ATE in the screening fit
+            (percentile, pivoted on the uncorrected line for
+            the corrected targets as in the estimates) and is
+            mapped through the absolute value: its lower end
+            is 0 when it covers 0. Needs keep_fits=True;
+            otherwise only the points are drawn, with a
+            warning.
+ax          matplotlib Axes to draw on (default: a new figure).
+annotate    print the gates passed at the right (default True).
+
+Returns the Axes.
+</code></pre></div>
+<h3 id="selectplot_summary">select.plot_summary</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">plot_summary</span><span class="p">(</span><span class="n">min_pass</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span> <span class="n">n</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">width</span><span class="o">=</span><span class="mi">13</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>The default `plot_estimates` panels (ATE, tau_E0, delta_1 with
+intervals) followed by the default `plot_distance` panel
+(|tau_E0 - ATE| and |delta_1 - ATE|), sharing the y axis.
+
+min_pass, n  as in `plot_estimates`.
+width        figure width in inches (default 13, the width of
+             the three-panel `plot_estimates`).
+
+Returns the array of the four Axes.
+</code></pre></div>
+<h3 id="selectsummary">select.summary</h3>
+<div class="highlight"><pre><span></span><code><span class="n">select</span><span class="o">.</span><span class="n">summary</span><span class="p">(</span><span class="n">n</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span> <span class="n">verbose</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>Print the ranked combinations.
+
+n        number of rows to print (None for all). The `gates`
+         column lists the codes of the active gates passed: L
+         linearity, R pooled reliability, T trimmed share, S
+         support, B bounds, V robustness values &gt; 0, K
+         benchmark ratio.
+verbose  also print, as a footnote, the meaning of every
+         column of the table and of the gates in use.
+</code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Diogo Ferrari · MIT License
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "content.code.copy", "toc.follow", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+        <script src="../mixture.js"></script>
+      
+    
+  </body>
+</html>
