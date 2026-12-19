@@ -180,7 +180,7 @@ Four lines deserve attention.
   rates. The estimates divide by it, so a low value makes them noisy
   and their intervals too narrow. =estimate.ate= warns below 0.7, as
   it does here (0.64). The remedy is a larger pre-exposure sample or
-  =model_pre='logit'=, which fits the rates additively in =Z= and =V=.
+  ~model_pre='logit'~, which fits the rates additively in =Z= and =V=.
 - *linearity.* Within each =V= row the method fits a line of cell
   effects on cell pre-exposure rates. A small =p=-value, globally or
   per row in =fit.by_v['p_linearity']=, is evidence against
@@ -672,12 +672,12 @@ corrected estimates, and the bootstrap understates it. In a Monte
 Carlo of the default design (300 datasets, 4000 experimental and 2000
 pre-exposure units), the corrected =tau_E0= had a standard deviation
 of 0.078 against a bootstrap SE of 0.052 and an RMSE worse than the
-uncorrected estimate's; with =model_pre='logit'=, or with 8000
+uncorrected estimate's; with ~model_pre='logit'~, or with 8000
 pre-exposure units, the standard deviation was 0.05, the bootstrap
 matched it, and the intervals covered at 0.94. =estimate.ate= warns
 when the pooled reliability (=fit.info['R_pool']=, also in the
 =diagnostics= block of =summary()=) is below 0.7. In that case use
-=model_pre='logit'= (or ='lpm'=), which fits =pi= additively in =Z=
+~model_pre='logit'~ (or ~'lpm'~), which fits =pi= additively in =Z=
 and =V= and is far less noisy per cell, or collect a larger
 pre-exposure sample.
 

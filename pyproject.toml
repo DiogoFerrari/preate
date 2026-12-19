@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "preate"
+version = "1.0.0"
+description = "Pre-exposure Strata Average Treatment Effects"
+readme = {file = "README.md", content-type = "text/markdown"}
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Diogo Ferrari", email = "diogoferrari@gmail.com"}]
+requires-python = ">=3.10"
+dependencies = [
+    "matplotlib",
+    "numpy",
+    "pandas",
+    "polars",
+    "scipy",
+    "tidypolars4sci",
+]
+
+[project.urls]
+Homepage = "https://github.com/DiogoFerrari/preate"
+
+[tool.setuptools]
+packages = ["preate"]
