@@ -155,8 +155,7 @@ The report lists the assumptions under the table.
   pre-exposed would respond alike to the same exposure.
 
 Below the estimates, the report gives sharp bounds on the same
-parameters, which assume transport only. The full report is in
-[[#summary][The report]].
+parameters, which assume transport only.
 
 * Checking the fit
 
@@ -181,8 +180,7 @@ Four lines deserve attention.
   rates. The estimates divide by it, so a low value makes them noisy
   and their intervals too narrow. =estimate.ate= warns below 0.7, as
   it does here (0.64). The remedy is a larger pre-exposure sample or
-  =model_pre='logit'=, which fits the rates additively in =Z= and =V=
-  (see [[#precision][Precision of the extrapolated targets]]).
+  =model_pre='logit'=, which fits the rates additively in =Z= and =V=.
 - *linearity.* Within each =V= row the method fits a line of cell
   effects on cell pre-exposure rates. A small =p=-value, globally or
   per row in =fit.by_v['p_linearity']=, is evidence against
@@ -212,7 +210,7 @@ fit_logit = estimate.ate(sim.data['exp'], sim.data['pre'],
 weakly. They need larger cells than this example has, about 30 or
 more experimental units per arm and cell. With about 9, as here, they
 miss the true value in about 30% of the rows instead of 5% and are
-often empty (see [[#ar-set][Identification-robust sets]]).
+often empty.
 
 * How robust is the conclusion?
 
@@ -247,8 +245,7 @@ the benchmark table of the full report). The interval of =RV= reaches
 0 when the data cannot tell it from zero, as for all three
 conclusions here. For the population parameters the report also gives
 the contrast between the pre-exposed and the not pre-exposed that
-would null each conclusion. The full sensitivity report is in
-[[#summary][The report]].
+would null each conclusion.
 
 * COMMENT Choosing =Z= and =V=
 
@@ -310,7 +307,7 @@ parameter  rho2   n_a     R kappa n_obs      n
 pre-exposure would need (=n_obs=), times a safety margin of 1.25, and
 stronger predictors of pre-exposure shrink =kappa=. =pibar= and =rho2=
 come from a pilot or an earlier survey with the same predictors,
-through =power.pilot=. See [[#power][Sample size and power]].
+through =power.pilot=.
 
 * COMMENT Reference
 
