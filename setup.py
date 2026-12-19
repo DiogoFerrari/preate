@@ -8,7 +8,14 @@ setup(
     # Needed to actually package something
     packages=['preate'],
     # Needed for dependencies
-    install_requires=[],
+    install_requires=[
+        'matplotlib',
+        'numpy',
+        'pandas',
+        'polars',
+        'scipy',
+        'tidypolars4sci',
+    ],
     # *strongly* suggested for sharing
     version='1.000',
     # The license can be anything you like
