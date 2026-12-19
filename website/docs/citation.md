@@ -2,18 +2,12 @@
 
 If you use `preate` in your research, please cite the article that introduces the method.
 
-Diogo Ferrari (2027). “When Experiments Find No Effect: Pre-Exposure and the Identification of Information Effects.” *Political Analysis*, forthcoming.
+{{ paper }}
 
 ## BibTeX
 
 ```bibtex
-@article{ferrari2027when,
-  author   = {Ferrari, Diogo},
-  year     = {2027},
-  title    = {When Experiments Find No Effect: Pre-Exposure and the Identification of Information Effects},
-  journal  = {Political Analysis},
-  pubstate = {forthcoming}
-}
+{{ bibtex }}
 ```
 
 ## Software

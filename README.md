@@ -2,20 +2,19 @@
 
 This package implements the method proposed in
 
-- Ferrari, D. (2027) When Experiments Find No Effect: Pre-Exposure and the Identification of Information Effects. Political Analysis. (*forthcoming*).
+<!-- paper:start -->
+Ferrari, D. (2027). “When Experiments Find No Effect: Pre-Exposure and the Identification of Information Effects.” *Political Analysis*, conditionally accepted.
 
-``` latex
-
+```bibtex
 @article{ferrari2027when,
-      author       = {Ferrari, Diogo},
-      year         = {2027},
-      title        = {When Experiments Find No Effect: Pre-Exposure and the Identification of
-      Information Effects},
-      journal = {Political Analysis},
-      pubstate     = {forthcoming},
-}           
-
+  author  = {Ferrari, Diogo},
+  year    = {2027},
+  title   = {When Experiments Find No Effect: Pre-Exposure and the Identification of Information Effects},
+  journal = {Political Analysis},
+  note    = {Conditionally accepted}
+}
 ```
+<!-- paper:end -->
 
 ## Website
 
@@ -35,7 +34,7 @@ Pre-exposure strata effects are ATEs within pre-exposure strata. These effects a
   pre-exposed,
 - `pi`, π — the share of the population that was pre-exposed.
 
-The ATE is their weighted average (see Ferrari, 2027):
+The ATE is their weighted average (see [Ferrari](https://www.diogoferrari.com/preate/citation/)):
 
 ATE = (1 − π) τ₀ᴱ + π δ₁
 
@@ -284,3 +283,8 @@ The build reads the public signatures and docstrings from `preate/`.
 To publish from the repository root, run
 `python -m mkdocs gh-deploy --strict -f website/mkdocs.yml`.
 GitHub Pages serves the root of the `gh-pages` branch under `/preate/`.
+
+
+When the paper is published, update the reference and BibTeX entry at the
+top of this README with the final publication details and DOI, then redeploy.
+The homepage, copy link, and citation page use that block at build time.

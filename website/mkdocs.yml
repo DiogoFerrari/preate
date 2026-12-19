@@ -41,7 +41,7 @@ theme:
         icon: material/brightness-4
         name: Switch to light mode
 extra_css: [style.css]
-extra_javascript: [mixture.js]
+extra_javascript: [mixture.js, citation.js]
 markdown_extensions:
   - attr_list
   - md_in_html

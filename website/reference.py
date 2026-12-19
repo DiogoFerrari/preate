@@ -1,5 +1,6 @@
 """Render public signatures and original, column-aligned help without importing preate."""
 import ast
+import html
 import textwrap
 from pathlib import Path
 
@@ -23,6 +24,14 @@ def entry(func, name, depth, method=False, description=None):
 
 def on_page_markdown(markdown, page, **kwargs):
     module = Path(page.file.src_uri).stem
+    if module in {"index", "citation"}:
+        readme = (PACKAGE.parent / "README.md").read_text(encoding="utf-8")
+        block = readme.split("<!-- paper:start -->", 1)[1].split("<!-- paper:end -->", 1)[0]
+        paper, bibtex, _ = block.strip().split("```")
+        bibtex = bibtex.removeprefix("bibtex").strip()
+        if module == "index":
+            markdown += f'\n<template id="paper-bib">{html.escape(bibtex)}</template>\n'
+        return markdown.replace("{{ paper }}", paper.strip()).replace("{{ bibtex }}", bibtex)
     if module not in {"estimate", "power", "simulate"}:
         return markdown
     tree = ast.parse((PACKAGE / f"{module}.py").read_text(encoding="utf-8"))

@@ -31,4 +31,4 @@ Under these conditions, plot each cell’s experimental effect against its pre-e
 
 For bootstrap intervals, the package resamples the experiment and survey separately and repeats the estimation. The sharp bounds for stratum effects use transport without requiring separability or relevance. Wide bounds indicate how much the point estimates depend on stronger assumptions.
 
-[Check support and reliability](diagnostics.md), then [assess sensitivity to separability](sensitivity.md). For the derivation, see [Ferrari (2027)](citation.md).
+[Check support and reliability](diagnostics.md), then [assess sensitivity to separability](sensitivity.md). For the derivation, see [the paper by Diogo Ferrari](citation.md).
