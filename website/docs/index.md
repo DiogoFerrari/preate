@@ -35,12 +35,6 @@ Pre-exposure Strata Average Treatment Effects
 
 ## What does preate estimate?
 
-This package implements the method proposed in
-
-{{ paper }}
-
-[Copy BibTeX (.bib)](citation.md#bibtex){ #copy-bib } <span id="copy-result" role="status"></span>
-
 In an information experiment, some participants see the message for the first time. Others have seen it before. **preate** is a Python package that estimates these two effects separately using an experiment and an independent survey.
 
 <p id="explanation">In the interactive example, first exposure raises support by 18 percentage points (pp) and repeated exposure adds 6. Move the slider to see how the mix of participants changes the average.</p>
