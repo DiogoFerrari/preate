@@ -287,4 +287,4 @@ GitHub Pages serves the root of the `gh-pages` branch under `/preate/`.
 
 When the paper is published, update the reference and BibTeX entry at the
 top of this README with the final publication details and DOI, then redeploy.
-The homepage and citation page use that block at build time.
+The citation page uses that block at build time.
