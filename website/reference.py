@@ -23,7 +23,7 @@ def entry(func, name, depth, method=False, description=None):
 
 def on_page_markdown(markdown, page, **kwargs):
     module = Path(page.file.src_uri).stem
-    if module == "citation":
+    if module in {"index", "citation"}:
         readme = (PACKAGE.parent / "README.md").read_text(encoding="utf-8")
         block = readme.split("<!-- paper:start -->", 1)[1].split("<!-- paper:end -->", 1)[0]
         paper, bibtex, _ = block.strip().split("```")

@@ -39,6 +39,10 @@ In an information experiment, some participants see the message for the first ti
 
 [How the method works](methods.md)
 
+**Details:**
+
+- {{ paper }}
+
 </div>
 <div markdown="1">
 
