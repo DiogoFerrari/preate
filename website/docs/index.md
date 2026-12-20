@@ -59,7 +59,7 @@ pip install preate
 
 ## Quick start
 
-This example uses simulated data only to illustrate the method. For your own study, pass your experiment and pre-exposure survey data directly to `estimate.ate`.
+The example uses simulated data in place of the two samples.
 
 ```python
 from preate import simulate, estimate
