@@ -25,7 +25,7 @@ Pre-exposure Strata Average Treatment Effects
 <path id="guide" d="M221 74V144" stroke="white" stroke-dasharray="4 4"/>
 <g id="point" transform="translate(221 74)" fill="white"><circle r="14" opacity=".2"/><circle r="6"/></g>
 </svg>
-<input type="range" id="share" min="0" max="100" value="50" aria-describedby="explanation">
+<input type="range" id="share" min="0" max="100" value="50" aria-describedby="ate">
 <label for="share">Share previously exposed <output id="percent" for="share">50%</output></label>
 </div>
 </div>
@@ -36,8 +36,6 @@ Pre-exposure Strata Average Treatment Effects
 ## What does preate estimate?
 
 In an information experiment, some participants see the message for the first time. Others have seen it before. **preate** is a Python package that estimates these two effects separately using an experiment and an independent survey.
-
-<p id="explanation">In the interactive example, first exposure raises support by 18 percentage points (pp) and repeated exposure adds 6. Move the slider to see how the mix of participants changes the average.</p>
 
 [How the method works](methods.md)
 
