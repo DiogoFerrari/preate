@@ -59,7 +59,7 @@ pip install preate
 
 ## Quick start
 
-Simulate both samples, estimate the effects, and print the results.
+This example uses simulated data only to illustrate the method. For your own study, pass your experiment and pre-exposure survey data directly to `estimate.ate`.
 
 ```python
 from preate import simulate, estimate

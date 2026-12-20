@@ -86,7 +86,7 @@ partisanship. The effects may differ across `V` cells but are assumed
 not to vary with `Z` within a cell. Both must be discrete, so coarsen
 continuous variables first.
 
-The example uses simulated data in place of the two samples.
+This example uses simulated data only to illustrate the method. For your own study, pass your experiment and pre-exposure survey data directly to `estimate.ate`.
 
 ``` python
 from preate import simulate, estimate
