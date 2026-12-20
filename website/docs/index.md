@@ -37,11 +37,11 @@ Pre-exposure Strata Average Treatment Effects
 
 In an information experiment, some participants see the message for the first time. Others have seen it before. **preate** is a Python package that estimates these two effects separately using an experiment and an independent survey.
 
-[How the method works](methods.md)
-
 **Details:**
 
 - {{ paper }}
+
+[How the method works](methods.md)
 
 </div>
 <div markdown="1">
